@@ -254,6 +254,10 @@ export class App {
     };
     this.ui.addEventListener("input", onInput);
     this.overlayRoot.addEventListener("input", onInput);
+    // Auto-pause combat when the tab is hidden so the horde does not kill an away player.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && this.screen === "combat" && this.arena && !this.overlay && !this.dev.open) this.openOverlay("character");
+    });
     // Roguelike roster: hovering a Heel with the mouse previews it in the info box too.
     const onRosterHover = (e: Event) => {
       if (this.screen !== "roguelike" || this.overlay) return;
@@ -1789,6 +1793,13 @@ export class App {
         this.sfx("confirm");
         this.openHub("expedition");
         break;
+      case "death-again": {
+        if (this.run?.mode !== "campaign" || !this.campaign) break;
+        const act = this.run.act;
+        this.sfx("confirm");
+        this.beginCampaignRun(act);
+        break;
+      }
       case "death-retry": {
         const charId = this.run?.characterId ?? this.rlSelected;
         this.sfx("confirm");

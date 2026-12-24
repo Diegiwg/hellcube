@@ -8,6 +8,7 @@ import { RARITY_INFO } from "../game/types";
 import { xpToNext } from "../game/stats";
 import { WEAPON_BASES } from "../game/data/items";
 import { Settings } from "../game/campaign";
+import { getPerk } from "../game/data/perks";
 import { heroPortraitHtml, iconHtml, paintIcons } from "./icons";
 
 interface HudRefs {
@@ -38,6 +39,8 @@ interface HudRefs {
   bannerText: HTMLElement;
   bannerSub: HTMLElement;
   weapon: HTMLElement;
+  perks: HTMLElement;
+  streak: HTMLElement;
   points: HTMLElement;
 }
 
@@ -52,6 +55,7 @@ export class Hud {
   private enemyBarsRoot: HTMLElement | null = null;
   private lagHp = 1;
   private weaponUid: string | null = null;
+  private perkKey = "";
 
   constructor(root: HTMLElement, floaters: HTMLElement, vignette: HTMLElement) {
     this.root = root;
@@ -81,6 +85,7 @@ export class Hud {
         <div class="hud-center">
           <div class="hud-room"><span class="hud-act"></span><span class="hud-wave"></span></div>
           <div class="hud-purge" hidden><div class="purge-fill"></div><span class="purge-text">PURGE 0/14</span></div>
+          <div class="hud-streak" hidden></div>
           <div class="hud-mod" hidden></div>
           <div class="hud-boss" hidden>
             <div class="boss-name-row"><span class="boss-name"></span><span class="boss-phase"></span></div>
@@ -96,7 +101,10 @@ export class Hud {
         </div>
       </div>
       <div class="hud-bottom">
-        <div class="hud-weapon" id="hud-weapon"></div>
+        <div class="hud-loadout">
+          <div class="hud-perks" id="hud-perks"></div>
+          <div class="hud-weapon" id="hud-weapon"></div>
+        </div>
         <div class="hud-dash">
           <span class="dash-label">DASH</span>
           <div class="dash-bar"><div class="dash-fill"></div></div>
@@ -135,6 +143,8 @@ export class Hud {
       bannerText: q(".banner-text"),
       bannerSub: q(".banner-sub"),
       weapon: q("#hud-weapon"),
+      perks: q("#hud-perks"),
+      streak: q(".hud-streak"),
       points: q(".hud-points"),
     };
     (this.root.querySelector(".hud-name") as HTMLElement).textContent = run.heroName;
@@ -142,11 +152,25 @@ export class Hud {
     this.refs.mod.style.color = "#fff";
     this.lagHp = 1;
     this.weaponUid = null;
+    this.perkKey = "";
     this.enemyBarsRoot = this.root.querySelector(".hud-enemy-bars");
     this.enemyBarPool = [];
     this.root.classList.add("active");
     paintIcons(this.root);
     this.updateWeapon(run);
+    this.updatePerks(run);
+  }
+
+  private updatePerks(run: RunState): void {
+    if (!this.refs) return;
+    const key = run.perks.join(",");
+    if (key === this.perkKey) return;
+    this.perkKey = key;
+    this.refs.perks.innerHTML = run.perks
+      .map((id) => getPerk(id))
+      .filter((pk): pk is NonNullable<typeof pk> => !!pk)
+      .map((pk) => `<span class="hud-perk" title="${pk.desc}">${pk.name}</span>`)
+      .join("");
   }
 
   detach(): void {
@@ -187,6 +211,7 @@ export class Hud {
   update(arena: Arena, run: RunState, renderer: CubeRenderer, settings: Settings, dt: number): void {
     const r = this.refs;
     if (!r) return;
+    this.updatePerks(run);
     const p = arena.player;
 
     // Health
@@ -248,6 +273,15 @@ export class Hud {
       r.purge.classList.toggle("almost", pct >= 0.75);
     } else {
       r.purge.hidden = true;
+    }
+    const st = arena.streakInfo;
+    if (st.kills >= 3) {
+      r.streak.hidden = false;
+      const label = st.kills >= 50 ? "HELL UNLEASHED" : st.kills >= 35 ? "CARNAGE" : st.kills >= 20 ? "BLOODBATH" : st.kills >= 10 ? "MASSACRE" : "RAMPAGE";
+      r.streak.textContent = `×${st.kills} ${label}`;
+      r.streak.style.opacity = String(Math.min(1, 0.45 + st.remaining * 0.45));
+    } else {
+      r.streak.hidden = true;
     }
     const mod = arena.roomModifierDef();
     if (mod) {

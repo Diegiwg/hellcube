@@ -46,6 +46,30 @@ export const PERKS: PerkDef[] = [
     desc: "+25% Ash from pickups and hearts heal 50% more.",
     icon: "coin",
   },
+  {
+    id: "crit_heal",
+    name: "Bloodletter",
+    desc: "Critical hits heal 1 HP (brief cooldown).",
+    icon: "heart",
+  },
+  {
+    id: "dash_reload",
+    name: "Quick Hands",
+    desc: "Dashing refills your shot cooldown and grants +25% fire rate for 1s.",
+    icon: "feather",
+  },
+  {
+    id: "point_blank",
+    name: "Point Blank",
+    desc: "+35% damage to enemies within 2.5 units.",
+    icon: "fang",
+  },
+  {
+    id: "bulwark",
+    name: "Last Stand",
+    desc: "Taking a hit releases a damaging shockwave (6s cooldown).",
+    icon: "sigil",
+  },
 ];
 
 export function getPerk(id: string): PerkDef | undefined {

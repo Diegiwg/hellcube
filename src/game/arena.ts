@@ -378,6 +378,11 @@ export class Arena {
   private surgeTimer = 0;
   private tutorial = false;
   private hintStage = 0;
+  private dashRateT = 0;
+  private critHealCd = 0;
+  private bulwarkCd = 0;
+  private killStreak = 0;
+  private killStreakT = 0;
   /** Short-lived model-based VFX bursts (dash shockwave, hex detonation, purge, surge). */
   private fx: { id: string; x: number; z: number; t: number; dur: number; y: number }[] = [];
 
@@ -500,6 +505,13 @@ export class Arena {
     for (let i = this.fx.length - 1; i >= 0; i--) {
       this.fx[i].t += dt;
       if (this.fx[i].t >= this.fx[i].dur) this.fx.splice(i, 1);
+    }
+    if (this.dashRateT > 0) this.dashRateT = Math.max(0, this.dashRateT - dt);
+    if (this.critHealCd > 0) this.critHealCd = Math.max(0, this.critHealCd - dt);
+    if (this.bulwarkCd > 0) this.bulwarkCd = Math.max(0, this.bulwarkCd - dt);
+    if (this.killStreakT > 0) {
+      this.killStreakT -= dt;
+      if (this.killStreakT <= 0) this.killStreak = 0;
     }
 
     // Timers that keep running even in end states.
@@ -711,6 +723,10 @@ export class Arena {
       p.iframes = Math.max(p.iframes, 0.34);
       p.trailT = 0;
       p.dashBuffT = 0.85;
+      if (this.hasPerk("dash_reload")) {
+        p.fireCd = 0;
+        this.dashRateT = 1;
+      }
       this.hooks.sfx("dash");
       this.hooks.rumble(0, 0.25, 60);
       this.spawnDust(p.x, p.z, 5, 0x9a8f88);
@@ -734,7 +750,7 @@ export class Arena {
     p.fireCd -= dt;
     if (p.firing && p.fireCd <= 0) {
       this.shoot();
-      const rate = Math.max(0.2, this.weaponSpec().rate * s.fireRateMult * (this.frenzyT > 0 ? 1.2 : 1));
+      const rate = Math.max(0.2, this.weaponSpec().rate * s.fireRateMult * (this.frenzyT > 0 ? 1.2 : 1) * (this.dashRateT > 0 ? 1.25 : 1));
       p.fireCd = 1 / rate;
     }
     if (p.fireCd < -0.2) p.fireCd = 0;
@@ -980,6 +996,22 @@ export class Arena {
     const dl = Math.hypot(dx, dz) || 1;
     p.vx += (dx / dl) * 7;
     p.vz += (dz / dl) * 7;
+    if (p.hp > 0 && this.hasPerk("bulwark") && this.bulwarkCd <= 0) {
+      this.bulwarkCd = 6;
+      const burst = 1.4 * this.weaponSpec().damage * this.stats.damageMult;
+      for (const e of this.enemies) {
+        if (e.dead || e.state === "spawning" || e.state === "dying") continue;
+        if (dist2(p.x, p.z, e.x, e.z) > 3.2 * 3.2) continue;
+        const ex = e.x - p.x;
+        const ez = e.z - p.z;
+        const el = Math.hypot(ex, ez) || 1;
+        this.dealDamage(e, burst, false, 3, ex / el, ez / el, true, null);
+        if (!e.isBoss && !e.dead) e.stunT = Math.max(e.stunT, 0.4);
+      }
+      this.spawnFx("vfx_shockwave", p.x, p.z, 0.35, 0.05);
+      this.pushText(p.x, 2.4, p.z, "LAST STAND!", "#ffd24a", "md");
+      this.hooks.sfx("explosion", { vol: 0.4, pitch: 1.3 });
+    }
     this.spawnBloodSpray(p.x, p.z, dx / dl, dz / dl, 10, 0xc2182a);
     this.addDecal(p.x + this.rng.signed() * 0.3, p.z + this.rng.signed() * 0.3, this.rng.range(0.3, 0.5), 0x7a1018);
 
@@ -2414,6 +2446,7 @@ export class Arena {
     let dmg = amount;
     if (e.mod === "armored") dmg *= 0.7;
     if (e.hexT > 0) dmg *= 1.22;
+    if (fromPlayer && shot && this.hasPerk("point_blank") && dist2(e.x, e.z, this.player.x, this.player.z) <= 2.5 * 2.5) dmg *= 1.35;
     e.hp -= dmg;
     e.hitFlash = 1;
     // Signature weapon riders.
@@ -2447,6 +2480,10 @@ export class Arena {
     this.hooks.sfx(crit ? "crit" : "hit", { pitch: e.isBoss ? 0.65 : this.rng.range(0.9, 1.15), vol: crit ? 0.9 : 0.6 });
     if (crit) this.hooks.rumble(0.3, 0.25, 60);
     if (crit && fromPlayer && shot && this.hasPerk("crit_shard")) this.fireCritShards(e.x, e.z);
+    if (crit && fromPlayer && this.hasPerk("crit_heal") && this.critHealCd <= 0 && this.player.alive) {
+      this.critHealCd = 0.12;
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+    }
 
     if (e.hp <= 0) this.killEnemy(e, nx, nz, !!shot?.bonusAsh);
   }
@@ -2526,6 +2563,16 @@ export class Arena {
       p.hp = Math.min(p.maxHp, p.hp + this.stats.healOnKill);
     }
     this.killCounter++;
+    this.killStreak++;
+    this.killStreakT = 2.2;
+    const streakMarks: Record<number, string> = { 10: "MASSACRE!", 20: "BLOODBATH!", 35: "CARNAGE!", 50: "HELL UNLEASHED!" };
+    const mark = streakMarks[this.killStreak];
+    if (mark) {
+      this.pushText(p.x, 3.0, p.z, `×${this.killStreak} ${mark}`, "#ffb347", "lg");
+      this.flash = Math.max(this.flash, 0.2);
+      this.flashColor = [1, 0.55, 0.2];
+      this.hooks.sfx("levelup", { vol: 0.45, pitch: 1.35 });
+    }
     if (this.hasPerk("kill_frenzy") && this.killCounter % 10 === 0) {
       this.frenzyT = 4;
       this.pushText(p.x, 2.6, p.z, "BLOOD RUSH!", "#ffd24a", "md");
@@ -3145,6 +3192,11 @@ export class Arena {
 
   get bloodRushActive(): boolean {
     return this.frenzyT > 0;
+  }
+
+  /** Rapid-kill streak for the HUD rampage indicator. */
+  get streakInfo(): { kills: number; remaining: number } {
+    return { kills: this.killStreak, remaining: this.killStreakT };
   }
 
   private spawnFx(id: string, x: number, z: number, dur: number, y = 0): void {

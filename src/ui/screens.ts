@@ -778,7 +778,7 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
           <div class="run-res"><span class="res-inline ash"><span class="ash-cube"></span>${Math.floor(run.ash)}</span><span class="res-inline">Blood ×${run.inventory.consumables.blood_flask}</span><span class="res-inline">Hellfire ×${run.inventory.consumables.hellfire_flask}</span></div>
           ${run.mode === "campaign" && run.attrPoints > 0 ? `<div class="form-hint">You have ${run.attrPoints} attribute point${run.attrPoints > 1 ? "s" : ""} to spend. Open INVENTORY → Character.</div>` : ""}
           ${run.torment > 0 ? `<div class="torment-chip">TORMENT ${run.torment}</div>` : ""}
-          <div class="bag-mini">${run.mode === "campaign" ? `Bag: ${run.inventory.items.length} / 30 items` : `Items: ${run.relics.length + 1}`}</div>
+          <div class="bag-mini">${run.mode === "campaign" ? `Bag: ${run.inventory.items.length} / 30 items` : `Items: ${run.relics.length + 1}`} · ${run.stats.kills} kills · ${fmtTime(run.stats.time)}</div>
         </div>
         <div class="panel legend-panel">
           <h3>CHOOSE YOUR NEXT ROOM</h3>
@@ -1052,7 +1052,7 @@ export function deathScreenHtml(o: { run: RunState; ashLost: number }): string {
       ${run.mode === "campaign" ? `<p class="end-note">Your gear, levels and ${Math.floor(run.ash)} Ash survive. The pit takes a 20% cut of your Ash (${o.ashLost}) for the cleanup.</p>` : `<p class="end-note">Roguelike run over. Nothing carries over — only the knowledge of what killed you.</p>`}
       <p class="end-goal">${nextGoalText(run)}</p>
       <div class="end-actions">
-        ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="death-hub" data-fid="death-hub">RETURN TO THE BLOCK</button>` : `<button class="btn btn-primary btn-lg" data-action="death-retry" data-fid="death-retry">TRY AGAIN</button>`}
+        ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="death-hub" data-fid="death-hub">RETURN TO THE BLOCK</button><button class="btn btn-secondary btn-lg" data-action="death-again" data-fid="death-again">DESCEND AGAIN · ACT ${ROMAN[run.act - 1]}</button>` : `<button class="btn btn-primary btn-lg" data-action="death-retry" data-fid="death-retry">TRY AGAIN</button>`}
         <button class="btn btn-secondary btn-lg" data-action="death-title" data-fid="death-title">← TITLE SCREEN</button>
       </div>
     </div>
