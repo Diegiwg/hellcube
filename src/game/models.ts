@@ -1,10 +1,11 @@
-import { CubeRenderer } from "../engine/renderer";
+import { CubeSink } from "../engine/cubesink";
 import { RGB, flashHex, mixHex, rgb, shadeHex } from "../engine/color";
 import { hashSeed } from "../engine/rng";
 import { clamp, TAU } from "../engine/math";
 import { ActDef, EliteMod } from "./data/acts";
 import { BuildStats, CharacterDef, CharacterPalette, Equipment, WeaponSpec } from "./types";
 import { LayoutId, Obstacle } from "./layout";
+import { ORDERS } from "./orders";
 import type { Enemy, EBullet, Gib, Decal, Hazard, Particle, Pickup, PlayerState, Shot } from "./arena";
 
 const ELITE_HEX: Record<EliteMod, number> = {
@@ -26,14 +27,12 @@ function hexOfRgb(c: RGB): number {
   return (Math.round(c[0] * 255) << 16) | (Math.round(c[1] * 255) << 8) | Math.round(c[2] * 255);
 }
 
-/** Draws cubes in an entity's local space (x = right, z = forward, y = up). */
+/** Draws cubes in an entity's local space (x = right, z = forward, y = up). One shared instance is reused. */
 class ModelCtx {
-  constructor(
-    public r: CubeRenderer,
-    public ox: number,
-    public oz: number,
-    public yaw: number,
-  ) {}
+  r!: CubeSink;
+  ox = 0;
+  oz = 0;
+  yaw = 0;
 
   add(lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, hex: number, glow = 0, flash = 0, spin = 0): void {
     const c = Math.cos(this.yaw);
@@ -53,7 +52,18 @@ class ModelCtx {
   }
 }
 
-function shadow(r: CubeRenderer, x: number, z: number, size: number): void {
+const MC = new ModelCtx();
+
+/** Points the shared ModelCtx at an entity and returns it (zero allocations). */
+function useModel(r: CubeSink, ox: number, oz: number, yaw: number): ModelCtx {
+  MC.r = r;
+  MC.ox = ox;
+  MC.oz = oz;
+  MC.yaw = yaw;
+  return MC;
+}
+
+function shadow(r: CubeSink, x: number, z: number, size: number): void {
   r.cube(x, 0.047, z, size, 0.012, size * 0.86, rgb(0x060406), 0, 0);
 }
 
@@ -61,7 +71,7 @@ function shadow(r: CubeRenderer, x: number, z: number, size: number): void {
 // Environment
 // ===========================================================================
 
-function flame(r: CubeRenderer, x: number, y: number, z: number, hex: number, time: number, scale: number): void {
+function flame(r: CubeSink, x: number, y: number, z: number, hex: number, time: number, scale: number): void {
   const f1 = 1 + Math.sin(time * 9 + x * 3.1) * 0.14;
   const f2 = 1 + Math.sin(time * 12 + z * 2.3 + 1) * 0.2;
   r.cube(x, y + 0.1 * scale, z, 0.36 * scale, 0.4 * scale * f1, 0.36 * scale, rgb(hex), time * 0.7, 1);
@@ -69,7 +79,7 @@ function flame(r: CubeRenderer, x: number, y: number, z: number, hex: number, ti
   r.cube(x - 0.05 * scale, y + 0.62 * scale * f1 * f2, z + 0.02 * scale, 0.13 * scale, 0.22 * scale, 0.13 * scale, mixHex(hex, 0xffffff, 0.65), time * 1.4, 1);
 }
 
-function drawBackdrop(r: CubeRenderer, act: ActDef, time: number): void {
+function drawBackdrop(r: CubeSink, act: ActDef): void {
   const p = act.palette;
   // Ring of distant monoliths with glowing windows.
   for (let i = 0; i < 16; i++) {
@@ -89,7 +99,7 @@ function drawBackdrop(r: CubeRenderer, act: ActDef, time: number): void {
       const wy = baseY + 1.8 + (k / Math.max(1, wins - 1)) * (ht - 3.4) + ((h >> (k + 2)) % 3) * 0.25;
       const wx = x + (((h >> (k + 5)) % 5) - 2) * w * 0.14;
       const wz = z + (z > 0 ? -w * 0.52 : w * 0.52);
-      const flick = 0.6 + 0.32 * Math.sin(time * (1.4 + k * 0.5) + i * 2.1);
+      const flick = 0.62 + ((h >> (k + 9)) % 4) * 0.08;
       r.cube(wx, wy, wz, w * 0.15, 0.5, 0.12, rgb(p.torch), 0, flick);
     }
   }
@@ -101,23 +111,11 @@ function drawBackdrop(r: CubeRenderer, act: ActDef, time: number): void {
     const ht = 11 + ((h >> 4) % 5) * 1.8;
     r.cube(x, ht / 2 - 5, -25 - (h % 4) * 1.6, w, ht, w, rgb(dh(p.wallA, 0.4)), 0, 0);
     r.cube(x, ht - 5 + 0.5, -25 - (h % 4) * 1.6, w * 0.5, 1.0, w * 0.5, rgb(dh(p.wallTop, 0.5)), 0, 0);
-    r.cube(x, ht - 6.8, -24.6, 0.5, 1.8, 0.3, rgb(p.torch), 0, 0.35 + 0.2 * Math.sin(time * 1.2 + i));
-  }
-  // Floating debris cubes drifting in the void.
-  for (let i = 0; i < 16; i++) {
-    const h = hashSeed(i, 33, act.id * 7);
-    const ang = (i / 16) * TAU + 0.5;
-    const rad = 16.5 + (h % 6) * 1.4;
-    const x = Math.sin(ang) * rad * 1.1;
-    const z = Math.cos(ang) * rad * 0.8;
-    const y = 1.2 + ((h >> 4) % 9) * 0.65 + Math.sin(time * 0.5 + i * 1.3) * 0.35;
-    const s = 0.35 + ((h >> 8) % 4) * 0.2;
-    const emissive = h % 100 < 28;
-    r.cube(x, y, z, s, s, s, emissive ? rgb(p.torch) : shadeHex(dh(p.wallTop, 0.9), 0.6), time * 0.25 + i, emissive ? 0.8 : 0);
+    r.cube(x, ht - 6.8, -24.6, 0.5, 1.8, 0.3, rgb(p.torch), 0, 0.42);
   }
 }
 
-function drawWalls(r: CubeRenderer, act: ActDef, time: number): void {
+function drawWalls(r: CubeSink, act: ActDef): void {
   const p = act.palette;
   const accentHex = hexOfRgb(act.accent);
   // North wall: 3 layers + crenellations, with a central gate.
@@ -147,11 +145,10 @@ function drawWalls(r: CubeRenderer, act: ActDef, time: number): void {
     }
     r.cube(gx, 3.42, gateZ, 0.98, 0.24, 0.88, rgb(p.trim), 0, 0);
     r.cube(gx, 3.72, gateZ, 0.42, 0.36, 0.42, rgb(p.wallTop), 0, 0);
-    flame(r, gx, 3.95, gateZ, p.torch, time + side, 0.4);
   }
   r.cube(0, 3.3, gateZ, 6.5, 0.5, 0.74, rgb(dh(p.trim, 0.82)), 0, 0);
   r.cube(0, 3.76, gateZ, 4.2, 0.34, 0.62, rgb(p.wallTop), 0, 0);
-  const gpulse = 0.7 + 0.3 * Math.sin(time * 2.1);
+  const gpulse = 0.82;
   r.cube(0, 3.32, gateZ + 0.4, 0.84, 0.36, 0.1, rgb(p.torch), 0, gpulse);
   r.cube(0, 3.32, gateZ + 0.47, 0.3, 0.3, 0.08, rgb(0xfff0c0), 0, 1);
   for (const side of [-1, 1]) {
@@ -181,14 +178,13 @@ function drawWalls(r: CubeRenderer, act: ActDef, time: number): void {
       }
       const topY = 0.5 + layers;
       r.cube(cx, topY, cz, 1.04, 0.24, 1.04, rgb(p.trim), 0, 0);
-      flame(r, cx, topY + 0.3, cz, p.torch, time + sx + sz * 2, 0.62);
     }
   }
   // Hanging banners on the north wall.
   for (const bx of [-7.4, 7.4]) {
     r.cube(bx, 2.95, -7.5, 1.05, 0.1, 0.1, rgb(p.trim), 0, 0);
     r.cube(bx, 2.16, -7.49, 0.68, 1.42, 0.07, rgb(dh(accentHex, 0.55)), 0, 0);
-    r.cube(bx, 2.16, -7.44, 0.32, 0.42, 0.06, rgb(accentHex), 0, 0.45 + 0.2 * Math.sin(time * 1.7 + bx));
+    r.cube(bx, 2.16, -7.44, 0.32, 0.42, 0.06, rgb(accentHex), 0, 0.58);
     r.cube(bx, 1.4, -7.47, 0.74, 0.12, 0.09, rgb(p.trim), 0, 0);
     r.cube(bx - 0.24, 1.3, -7.49, 0.16, 0.16, 0.07, rgb(dh(accentHex, 0.55)), 0, 0);
     r.cube(bx + 0.24, 1.3, -7.49, 0.16, 0.16, 0.07, rgb(dh(accentHex, 0.55)), 0, 0);
@@ -198,36 +194,30 @@ function drawWalls(r: CubeRenderer, act: ActDef, time: number): void {
   torchXs.forEach((tx, i) => {
     r.cube(tx, 1.75, -7.5, 0.18, 0.36, 0.16, rgb(p.trim), 0, 0);
     r.cube(tx, 1.98, -7.42, 0.32, 0.12, 0.32, rgb(dh(p.trim, 0.7)), 0, 0);
-    flame(r, tx, 2.1, -7.4, p.torch, time + i * 1.7, 0.46);
   });
   for (const side of [-1, 1]) {
     for (const tz of [-2.6, 2.6]) {
       r.cube(side * 12.5, 1.66, tz, 0.16, 0.34, 0.18, rgb(p.trim), 0, 0);
-      flame(r, side * 12.4, 1.94, tz, p.torch, time + tz + side * 2, 0.38);
     }
   }
   // Glowing runes along the north wall base.
   for (let ix = -11; ix <= 11; ix += 2) {
     if (Math.abs(ix) < 2.4) continue;
-    const pulse = 0.5 + 0.22 * Math.sin(time * 1.5 + ix * 0.6);
-    r.cube(ix, 0.09, -7.46, 0.55, 0.06, 0.1, rgb(p.torch), 0, pulse);
+    r.cube(ix, 0.09, -7.46, 0.55, 0.06, 0.1, rgb(p.torch), 0, 0.62);
   }
 }
 
-function drawBrazier(r: CubeRenderer, x: number, z: number, act: ActDef, time: number, scale: number): void {
+function drawBrazierBase(r: CubeSink, x: number, z: number, act: ActDef, scale: number): void {
   const p = act.palette;
   r.cube(x, 0.11 * scale, z, 0.62 * scale, 0.22 * scale, 0.62 * scale, rgb(p.trim), 0, 0);
   r.cube(x, 0.42 * scale, z, 0.3 * scale, 0.42 * scale, 0.3 * scale, rgb(dh(p.trim, 0.7)), 0, 0);
   r.cube(x, 0.7 * scale, z, 0.72 * scale, 0.16 * scale, 0.72 * scale, rgb(p.wallTop), 0, 0);
-  flame(r, x, 0.84 * scale, z, p.torch, time, 0.56 * scale);
-  r.cube(x + 0.22 * scale, 0.86 * scale, z, 0.09, 0.09, 0.09, rgb(p.torch), time, 1);
-  r.cube(x - 0.22 * scale, 0.88 * scale, z + 0.1 * scale, 0.08, 0.08, 0.08, rgb(p.torch), -time, 1);
 }
 
-function drawObstacle(r: CubeRenderer, o: Obstacle, act: ActDef, time: number): void {
+function drawObstacle(r: CubeSink, o: Obstacle, act: ActDef): void {
   const p = act.palette;
   if (o.kind === "brazier") {
-    drawBrazier(r, o.x, o.z, act, time + o.seed, 1.0);
+    drawBrazierBase(r, o.x, o.z, act, 1.0);
     return;
   }
   if (o.kind === "pillar") {
@@ -239,8 +229,8 @@ function drawObstacle(r: CubeRenderer, o: Obstacle, act: ActDef, time: number): 
     }
     r.cube(o.x, 1.12, o.z, 0.94, 0.1, 0.94, rgb(p.trim), 0, 0);
     r.cube(o.x, 2.24, o.z, 1.02, 0.22, 1.02, rgb(p.wallTop), 0, 0);
-    const pulse = 0.65 + 0.3 * Math.sin(time * 2.2 + o.seed);
-    r.cube(o.x, 2.46, o.z, 0.34, 0.24, 0.34, rgb(p.torch), time * 0.6, pulse);
+    const pulse = 0.82;
+    r.cube(o.x, 2.46, o.z, 0.34, 0.24, 0.34, rgb(p.torch), 0, pulse);
     // glowing slits on all four sides
     for (const s of [-1, 1]) {
       r.cube(o.x, 1.42, o.z + s * 0.43, 0.12, 0.44, 0.05, rgb(p.torch), 0, pulse * 0.8);
@@ -268,12 +258,12 @@ function drawObstacle(r: CubeRenderer, o: Obstacle, act: ActDef, time: number): 
       r.cube(cx, 1.16, cz, step * 0.9, 0.58, wid * 0.9, rgb(dh(hex, 0.86)), 0, 0);
     }
   }
-  const pulse = 0.6 + 0.3 * Math.sin(time * 2 + o.seed);
+  const pulse = 0.78;
   r.cube(o.x, o.h + 0.08, o.z, 0.36, 0.14, 0.36, rgb(p.torch), 0, pulse);
   r.cube(o.x, o.h + 0.03, o.z, 0.5, 0.06, 0.5, rgb(p.wallTop), 0, 0);
 }
 
-function drawAmbient(r: CubeRenderer, act: ActDef, time: number): void {
+function drawAmbient(r: CubeSink, act: ActDef, time: number): void {
   const p = act.palette;
   const count = act.ambient === "spores" ? 54 : 42;
   for (let i = 0; i < count; i++) {
@@ -294,18 +284,11 @@ function drawAmbient(r: CubeRenderer, act: ActDef, time: number): void {
   }
 }
 
-export function drawArenaShell(
-  r: CubeRenderer,
-  act: ActDef,
-  layout: LayoutId,
-  obstacles: Obstacle[],
-  time: number,
-  _renderTime: number,
-): void {
+export function drawArenaShell(r: CubeSink, act: ActDef, layout: LayoutId, obstacles: Obstacle[]): void {
   const p = act.palette;
   // The abyss below the diorama glows faintly.
   r.cube(0, -2.7, 0, 130, 0.2, 130, shadeHex(p.abyss, 0.36), 0, 0.3);
-  drawBackdrop(r, act, time);
+  drawBackdrop(r, act);
 
   // Floor tiles
   for (let ix = -12; ix <= 12; ix++) {
@@ -345,20 +328,58 @@ export function drawArenaShell(
     r.cube(ix, 0.015, -7.35, 0.86, 0.03, 0.1, rgb(dh(p.trim, 0.75)), 0, 0);
     r.cube(ix, 0.015, 7.35, 0.86, 0.03, 0.1, rgb(dh(p.trim, 0.6)), 0, 0);
   }
-  drawWalls(r, act, time);
+  drawWalls(r, act);
 
   // Glowing rune diamonds at the four cardinal points of the arena.
   for (const [rx, rz] of [[4, 0], [-4, 0], [0, 4], [0, -4]] as const) {
-    const pulse = 0.55 + 0.3 * Math.sin(time * 2.2 + rx + rz);
-    r.cube(rx, 0.03, rz, 0.42, 0.02, 0.42, rgb(p.torch), Math.PI / 4, pulse);
+    r.cube(rx, 0.03, rz, 0.42, 0.02, 0.42, rgb(p.torch), Math.PI / 4, 0.7);
     r.cube(rx, 0.036, rz, 0.2, 0.02, 0.2, rgb(0xfff0c0), Math.PI / 4, 1);
   }
-  for (const o of obstacles) drawObstacle(r, o, act, time);
-  drawAmbient(r, act, time);
+  for (const o of obstacles) drawObstacle(r, o, act);
   void layout;
 }
 
-export function drawDecals(r: CubeRenderer, decals: Decal[], gibs: Gib[]): void {
+/** Animated set dressing that is drawn every frame on top of the cached static shell. */
+export function drawArenaDynamic(r: CubeSink, act: ActDef, obstacles: Obstacle[], time: number): void {
+  const p = act.palette;
+  // Gate flames.
+  for (const side of [-1, 1]) flame(r, side * 2.55, 3.95, -7.36, p.torch, time + side, 0.4);
+  // Corner tower flames.
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const layers = sz < 0 ? 5 : 4;
+      flame(r, sx * 13.05, 0.5 + layers + 0.3, sz * 8.05, p.torch, time + sx + sz * 2, 0.62);
+    }
+  }
+  // Wall torches.
+  const torchXs = [-10.4, -4.6, 4.6, 10.4];
+  torchXs.forEach((tx, i) => flame(r, tx, 2.1, -7.4, p.torch, time + i * 1.7, 0.46));
+  for (const side of [-1, 1]) {
+    for (const tz of [-2.6, 2.6]) flame(r, side * 12.4, 1.94, tz, p.torch, time + tz + side * 2, 0.38);
+  }
+  // Brazier obstacles.
+  for (const o of obstacles) {
+    if (o.kind !== "brazier") continue;
+    flame(r, o.x, 0.84, o.z, p.torch, time + o.seed, 0.56);
+    r.cube(o.x + 0.22, 0.86, o.z, 0.09, 0.09, 0.09, rgb(p.torch), time, 1);
+    r.cube(o.x - 0.22, 0.88, o.z + 0.1, 0.08, 0.08, 0.08, rgb(p.torch), -time, 1);
+  }
+  // Floating debris cubes drifting in the void.
+  for (let i = 0; i < 16; i++) {
+    const h = hashSeed(i, 33, act.id * 7);
+    const ang = (i / 16) * TAU + 0.5;
+    const rad = 16.5 + (h % 6) * 1.4;
+    const x = Math.sin(ang) * rad * 1.1;
+    const z = Math.cos(ang) * rad * 0.8;
+    const y = 1.2 + ((h >> 4) % 9) * 0.65 + Math.sin(time * 0.5 + i * 1.3) * 0.35;
+    const s = 0.35 + ((h >> 8) % 4) * 0.2;
+    const emissive = h % 100 < 28;
+    r.cube(x, y, z, s, s, s, emissive ? rgb(p.torch) : shadeHex(dh(p.wallTop, 0.9), 0.6), time * 0.25 + i, emissive ? 0.8 : 0);
+  }
+  drawAmbient(r, act, time);
+}
+
+export function drawDecals(r: CubeSink, decals: Decal[], gibs: Gib[]): void {
   for (let i = 0; i < decals.length; i++) {
     const d = decals[i];
     r.cube(d.x, 0.032 + (i % 24) * 0.0005, d.z, d.size, 0.012, d.size * 0.82, d.color, d.yaw, 0);
@@ -368,7 +389,7 @@ export function drawDecals(r: CubeRenderer, decals: Decal[], gibs: Gib[]): void 
   }
 }
 
-export function drawHazards(r: CubeRenderer, hazards: Hazard[], time: number): void {
+export function drawHazards(r: CubeSink, hazards: Hazard[], time: number): void {
   for (const h of hazards) {
     if (!h.exploded) {
       const k = 1 - h.t / h.dur;
@@ -392,7 +413,7 @@ export function drawHazards(r: CubeRenderer, hazards: Hazard[], time: number): v
   }
 }
 
-export function drawPortal(r: CubeRenderer, x: number, z: number, t: number, time: number, act: ActDef): void {
+export function drawPortal(r: CubeSink, x: number, z: number, t: number, time: number, act: ActDef): void {
   void act;
   const col = 0x5cffd0;
   const pulse = 0.7 + 0.3 * Math.sin(time * 4);
@@ -424,7 +445,7 @@ export function drawPortal(r: CubeRenderer, x: number, z: number, t: number, tim
   }
 }
 
-export function drawPickups(r: CubeRenderer, pickups: Pickup[], time: number): void {
+export function drawPickups(r: CubeSink, pickups: Pickup[], time: number): void {
   for (const pk of pickups) {
     if (pk.dead) continue;
     const bob = Math.sin(time * 4 + pk.age * 5) * 0.08;
@@ -443,7 +464,7 @@ export function drawPickups(r: CubeRenderer, pickups: Pickup[], time: number): v
 }
 
 export function drawSpawnTelegraph(
-  r: CubeRenderer,
+  r: CubeSink,
   x: number,
   z: number,
   radius: number,
@@ -479,7 +500,7 @@ export function drawSpawnTelegraph(
 }
 
 export function drawChargeTelegraph(
-  r: CubeRenderer,
+  r: CubeSink,
   x: number,
   z: number,
   dx: number,
@@ -515,7 +536,8 @@ function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPale
   const z = 0.6 - kick;
   const k = kickAmt;
   switch (w.archetype) {
-    case "scattergun": {
+    case "scattergun":
+    case "meatgrinder": {
       m.add(x, y, z + 0.06, 0.2, 0.2, 0.46, 0x4a3a2c, 0, 0);
       m.add(x, y + 0.06, z + 0.4, 0.075, 0.075, 0.34, 0x26221e, 0, 0);
       m.add(x - 0.06, y + 0.06, z + 0.4, 0.075, 0.075, 0.34, 0x26221e, 0, 0);
@@ -525,7 +547,8 @@ function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPale
       m.addRgb(x, y + 0.06, z + 0.58, 0.2, 0.07, 0.05, w.color, 0.9);
       break;
     }
-    case "repeater": {
+    case "repeater":
+    case "whisk": {
       m.add(x, y, z + 0.04, 0.18, 0.18, 0.42, 0x2c3a40, 0, 0);
       m.add(x, y + 0.05, z + 0.42, 0.09, 0.09, 0.42, 0x1e282c, 0, 0);
       m.add(x + 0.12, y - 0.1, z + 0.02, 0.2, 0.2, 0.18, pal.accent, 0, 0);
@@ -533,7 +556,8 @@ function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPale
       m.addRgb(x, y + 0.05, z + 0.66, 0.1, 0.1, 0.07, w.color, 1);
       break;
     }
-    case "handcannon": {
+    case "handcannon":
+    case "deadweight": {
       m.add(x, y, z + 0.1, 0.24, 0.26, 0.55, 0x3a2a26, 0, 0);
       m.add(x, y + 0.07, z + 0.5, 0.18, 0.18, 0.36, 0x241e1c, 0, 0);
       m.add(x, y + 0.07, z + 0.7, 0.27, 0.27, 0.09, pal.accent, 0, 0);
@@ -541,7 +565,8 @@ function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPale
       m.addRgb(x, y + 0.07, z + 0.75, 0.14, 0.14, 0.05, w.color, 1);
       break;
     }
-    case "hexorb": {
+    case "hexorb":
+    case "sermon": {
       // Floating cursed cube + orbiting shards, no gun.
       const bob = Math.sin(time * 3.2) * 0.06;
       m.addRgb(0.4, 1.02 + bob, 0.62, 0.28, 0.28, 0.28, w.color, 0.95, time * 2.6);
@@ -567,7 +592,7 @@ function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPale
 }
 
 export function drawPlayer(
-  r: CubeRenderer,
+  r: CubeSink,
   p: PlayerState,
   ch: CharacterDef,
   eq: Equipment,
@@ -581,7 +606,7 @@ export function drawPlayer(
 
   const pal = ch.palette;
   const flash = p.hurtFlash;
-  const m = new ModelCtx(r, p.x, p.z, p.yaw);
+  const m = useModel(r, p.x, p.z, p.yaw);
   const bob = Math.sin(p.walkPhase * 2) * 0.03;
   const moving = Math.hypot(p.vx, p.vz) > 0.7;
   const swing = moving ? Math.sin(p.walkPhase) * 0.16 : 0;
@@ -637,12 +662,12 @@ function drawCrown(m: ModelCtx, y: number, z: number, s: number, hex: number): v
   m.add(0.17 * s, y, z, 0.1 * s, 0.18 * s, 0.1 * s, hex, 0.9, 0);
 }
 
-function drawGrunt(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function drawGrunt(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   const tint = act.tints.grunt;
   const s = e.sizeMul;
   const hop = Math.abs(Math.sin(e.walkPhase)) * 0.09;
   const f = e.hitFlash;
-  const m = new ModelCtx(r, e.x, e.z, e.yaw);
+  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.92 * s);
   const sw = Math.sin(e.walkPhase) * 0.18;
   // feet
@@ -669,12 +694,12 @@ function drawGrunt(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
   void time;
 }
 
-function drawSpitter(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function drawSpitter(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   const tint = act.tints.spitter;
   const s = e.sizeMul;
   const float = Math.sin(e.anim * 2.2 + e.orbitAngle) * 0.09;
   const f = e.hitFlash;
-  const m = new ModelCtx(r, e.x, e.z, e.yaw);
+  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.82 * s);
   const charge = e.cd < 0.3 ? 1 : 0;
   const pulse = 1 + Math.sin(e.anim * 5) * 0.08;
@@ -698,14 +723,14 @@ function drawSpitter(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void
   void time;
 }
 
-function drawBrute(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function drawBrute(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   const tint = act.tints.brute;
   const s = e.sizeMul;
   const f = e.hitFlash;
   const windup = e.state === "windup";
   const charging = e.state === "charge";
   const shakeX = windup ? Math.sin(time * 46) * 0.045 : 0;
-  const m = new ModelCtx(r, e.x + shakeX, e.z, e.yaw);
+  const m = useModel(r, e.x + shakeX, e.z, e.yaw);
   const bob = Math.abs(Math.sin(e.walkPhase)) * 0.07;
   const sw = Math.sin(e.walkPhase) * 0.2;
   const lean = charging ? 0.16 : 0;
@@ -749,12 +774,12 @@ function drawBrute(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
   }
 }
 
-function drawWisp(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function drawWisp(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   const tint = act.tints.wisp;
   const s = e.sizeMul;
   const f = e.hitFlash;
   const float = Math.sin(e.anim * 2.4 + e.orbitAngle) * 0.12;
-  const m = new ModelCtx(r, e.x, e.z, e.yaw);
+  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.7 * s);
   // tail cubes
   m.add(0, 0.82 + float, 0, 0.18 * s, 0.18 * s, 0.18 * s, tint, 0.6, 0, time * 2.1);
@@ -776,7 +801,7 @@ function drawWisp(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
   }
 }
 
-function drawBoss(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function drawBoss(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   const pal = act.boss.palette;
   const f = e.hitFlash;
   const dying = e.state === "dying";
@@ -784,7 +809,7 @@ function drawBoss(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
   const charging = e.state === "charge";
   const casting = e.state === "cast";
   const shakeX = dying ? Math.sin(time * 60) * 0.12 : windup ? Math.sin(time * 40) * 0.06 : 0;
-  const m = new ModelCtx(r, e.x + shakeX, e.z, e.yaw);
+  const m = useModel(r, e.x + shakeX, e.z, e.yaw);
   const bob = dying ? 0 : Math.sin(e.walkPhase * 2) * 0.05;
   const sw = dying ? 0 : Math.sin(e.walkPhase) * 0.2;
   const lean = charging ? 0.3 : casting ? 0.06 : 0;
@@ -888,7 +913,22 @@ function drawBoss(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
   }
 }
 
-export function drawEnemy(r: CubeRenderer, e: Enemy, act: ActDef, time: number): void {
+function enemyTopY(e: Enemy): number {
+  switch (e.kind) {
+    case "grunt":
+      return 1.5 * e.sizeMul;
+    case "spitter":
+      return 1.75 * e.sizeMul;
+    case "brute":
+      return 2.45 * e.sizeMul;
+    case "wisp":
+      return 1.7 * e.sizeMul;
+    case "boss":
+      return 4.6;
+  }
+}
+
+export function drawEnemy(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
   switch (e.kind) {
     case "grunt":
       drawGrunt(r, e, act, time);
@@ -906,13 +946,32 @@ export function drawEnemy(r: CubeRenderer, e: Enemy, act: ActDef, time: number):
       drawBoss(r, e, act, time);
       break;
   }
+  if (e.isBoss) return;
+  const top = enemyTopY(e);
+  if (e.rank >= 3) {
+    // Commander marker: a floating diamond in the colour of the current squad order.
+    const hex = e.order !== "none" ? ORDERS[e.order].hex : 0xffd24a;
+    const bob = Math.sin(time * 3 + e.id) * 0.07;
+    r.cube(e.x, top + 0.42 + bob, e.z, 0.24, 0.24, 0.24, rgb(hex), time * 1.6, 0.9);
+    r.cube(e.x, top + 0.68 + bob, e.z, 0.11, 0.11, 0.11, rgb(0xfff2c0), time * 1.6, 1);
+  } else if (e.order !== "none" && e.commanderId !== null) {
+    // Squad pip: tiny cube above the head showing the current order.
+    const hex = ORDERS[e.order].hex;
+    const bob = Math.sin(time * 5 + e.id * 1.7) * 0.05;
+    r.cube(e.x, top + 0.28 + bob, e.z, 0.13, 0.13, 0.13, rgb(hex), time * 2, 0.85);
+  }
+  // Hexed by the Preacher's Sermon: a violet cube orbiting above the head.
+  if (e.hexT > 0) {
+    const a = time * 4 + e.id;
+    r.cube(e.x + Math.sin(a) * 0.28, top + 0.22 + Math.sin(time * 6 + e.id) * 0.05, e.z + Math.cos(a) * 0.28, 0.17, 0.17, 0.17, rgb(0xc77bff), a, 0.95);
+  }
 }
 
 // ===========================================================================
 // Projectiles & particles
 // ===========================================================================
 
-export function drawBullets(r: CubeRenderer, bullets: EBullet[], time: number): void {
+export function drawBullets(r: CubeSink, bullets: EBullet[], time: number): void {
   for (const b of bullets) {
     if (b.dead) continue;
     const y = 0.62 + Math.sin(time * 5 + b.spin) * 0.04;
@@ -920,7 +979,7 @@ export function drawBullets(r: CubeRenderer, bullets: EBullet[], time: number): 
   }
 }
 
-export function drawShots(r: CubeRenderer, shots: Shot[], time: number): void {
+export function drawShots(r: CubeSink, shots: Shot[], time: number): void {
   void time;
   for (const s of shots) {
     if (s.dead) continue;
@@ -931,7 +990,7 @@ export function drawShots(r: CubeRenderer, shots: Shot[], time: number): void {
   }
 }
 
-export function drawParticles(r: CubeRenderer, particles: Particle[]): void {
+export function drawParticles(r: CubeSink, particles: Particle[]): void {
   for (const p of particles) {
     if (p.dead) continue;
     let glow = p.glow;

@@ -2,6 +2,7 @@
 // Usage: bun run scripts/build.ts [--dev]
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { generateAssets } from "./gen-assets";
 
 const root = join(import.meta.dir, "..");
 const outdir = join(root, "dist");
@@ -34,6 +35,14 @@ export async function build(): Promise<void> {
   await Bun.write(join(outdir, ".nojekyll"), "");
 
   if (!existsSync(join(outdir, "bundle.js"))) throw new Error("bundle.js was not emitted");
+
+  // Bake cube/voxel assets into binary files (dist/assets): arena shells + icon models.
+  const manifest = await generateAssets(outdir);
+  const shellCubes = Object.values(manifest.shells).reduce((n, s) => n + s.cubes, 0);
+  const shellBytes = Object.values(manifest.shells).reduce((n, s) => n + s.bytes, 0);
+  console.log(
+    `[assets] ${Object.keys(manifest.shells).length} shells (${shellCubes} cubes, ${(shellBytes / 1024).toFixed(0)} KB) + ${manifest.icons.models} icon models (${manifest.icons.bytes} B)`,
+  );
   console.log(`[build] dist/ ready (${dev ? "dev" : "release"})`);
 }
 

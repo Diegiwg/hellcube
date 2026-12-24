@@ -1,5 +1,9 @@
-import { Rng } from "../engine/rng";
+import { Rng, hashSeed } from "../engine/rng";
 import { NodeType } from "./types";
+
+/** Playable half-extents of the arena floor (shared by simulation, navigation and rendering). */
+export const ARENA_X = 12.05;
+export const ARENA_Z = 7.05;
 
 export type LayoutId = "open" | "colonnade" | "gate" | "cage" | "lanes" | "braziers" | "throne";
 
@@ -11,6 +15,17 @@ export interface Obstacle {
   h: number;
   kind: "pillar" | "block" | "brazier";
   seed: number;
+}
+
+export const LAYOUT_IDS: readonly LayoutId[] = ["open", "colonnade", "gate", "cage", "lanes", "braziers", "throne"];
+
+/** Deterministic obstacle seed per act + layout so build-time baked shells match the runtime arena. */
+export function shellSeed(actId: number, layout: LayoutId): number {
+  return hashSeed(actId * 131 + LAYOUT_IDS.indexOf(layout) * 17 + 7, 4242);
+}
+
+export function shellKey(actId: number, layout: LayoutId): string {
+  return `${actId}_${layout}`;
 }
 
 export const LAYOUT_INFO: Record<LayoutId, { name: string; desc: string }> = {
@@ -116,6 +131,44 @@ export function resolveObstacles(
 export function pointBlocked(x: number, z: number, pad: number, obstacles: Obstacle[]): boolean {
   for (const o of obstacles) {
     if (Math.abs(x - o.x) < o.hx + pad && Math.abs(z - o.z) < o.hz + pad) return true;
+  }
+  return false;
+}
+
+/** True if the segment A→B crosses any obstacle AABB (expanded by pad). Used for line of sight checks. */
+export function segmentBlocked(ax: number, az: number, bx: number, bz: number, obstacles: Obstacle[], pad = 0.05): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  for (const o of obstacles) {
+    const minX = o.x - o.hx - pad;
+    const maxX = o.x + o.hx + pad;
+    const minZ = o.z - o.hz - pad;
+    const maxZ = o.z + o.hz + pad;
+    let tmin = 0;
+    let tmax = 1;
+    let ok = true;
+    if (Math.abs(dx) < 1e-9) {
+      if (ax < minX || ax > maxX) ok = false;
+    } else {
+      let t1 = (minX - ax) / dx;
+      let t2 = (maxX - ax) / dx;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) ok = false;
+    }
+    if (!ok) continue;
+    if (Math.abs(dz) < 1e-9) {
+      if (az < minZ || az > maxZ) continue;
+    } else {
+      let t1 = (minZ - az) / dz;
+      let t2 = (maxZ - az) / dz;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    return true;
   }
   return false;
 }

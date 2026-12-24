@@ -108,8 +108,13 @@ export const MOD_KEYS: readonly (keyof Mods)[] = [
   "xpPct",
 ];
 
+export type WeaponSpecial = "showstopper" | "execute" | "dash_crit" | "hex_mark" | "heavy_stun" | "ash_power";
+
 export interface WeaponSpec {
   archetype: string;
+  /** Signature mechanic of a Heel's unique weapon (shown on the item card). */
+  perk?: string;
+  special?: WeaponSpecial;
   damage: number;
   /** Shots per second. */
   rate: number;

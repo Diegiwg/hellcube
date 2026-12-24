@@ -1,4 +1,5 @@
 import { App } from "./app";
+import { assets } from "./engine/assets";
 
 function showBootError(err: unknown): void {
   const boot = document.getElementById("boot");
@@ -15,8 +16,15 @@ function showBootError(err: unknown): void {
     </div>`;
 }
 
-try {
+async function boot(): Promise<void> {
+  // Load the build-time generated asset pack (baked arena shells + icon voxel models).
+  // If it is missing, the game still starts with runtime fallbacks.
+  try {
+    await assets.load("./assets/");
+  } catch (err) {
+    console.warn("[HELLCUBE] asset pack unavailable, using runtime fallbacks:", err);
+  }
   new App();
-} catch (err) {
-  showBootError(err);
 }
+
+boot().catch(showBootError);

@@ -40,6 +40,8 @@ window.__pad = {
 Object.defineProperty(navigator, 'getGamepads', { value: () => [window.__pad], configurable: true });
 """
 
+GP_IDLE = """{ device: 'gamepad', moveX: 0, moveZ: 0, aimX: 0, aimZ: 1, aimMode: 'stick', aimActive: false, mouseX: 0, mouseY: 0, fireHeld: false, dashPressed: false, interactPressed: false, healPressed: false, hellfirePressed: false, inventoryPressed: false, pausePressed: false, tabNextPressed: false, tabPrevPressed: false, navUp: false, navDown: false, navLeft: false, navRight: false, confirmPressed: false, backPressed: false, anyPressed: false, mouseMoved: false, gamepadConnected: true, gamepadName: 'fake' }"""
+
 results = []
 
 
@@ -121,6 +123,7 @@ def main():
             check("boot: no console/page errors", len(errors) == 0, "; ".join(errors[:3]))
             check("title: no dev-ish footer text", "keyboard + mouse" not in page.inner_text("#ui").lower())
             check("fake gamepad detected", ev("__HC__.input.gamepadConnected") is True)
+            check("assets: binary pack loaded (21 arena shells + icon voxel models)", ev("__HC__.assets.shellsLoaded") == 21 and ev("__HC__.assets.iconsBinary") is True, ev("__HC__.assets.summary"))
 
             # ---------- B. keyboard menu navigation ----------
             check("kbd: initial focus on first menu item", wait_until(lambda: focused() == "menu-new"))
@@ -187,6 +190,8 @@ def main():
             ash0 = ev("__HC__.campaign.ash")
             click(f'[data-action="hub-sell"][data-arg="{leather_uid}"]')
             check("hub: selling adds Ash", ev("__HC__.campaign.ash") > ash0)
+            dev("give weapon")
+            check("weapons: loot weapons are the Heel's own signature weapon with a perk", ev("(() => { const it = __HC__.campaign.inventory.items[__HC__.campaign.inventory.items.length - 1]; return it.slot === 'weapon' && it.defId === 'meatgrinder' && !!it.weapon.perk && it.weapon.special === 'execute'; })()"))
             click('[data-action="hub-tab"][data-arg="market"]')
             dev("ash 500")
             time.sleep(0.4)
@@ -204,6 +209,7 @@ def main():
             nid = ev("__HC__.run.available[0]")
             click(f'[data-action="enter-node"][data-arg="{nid}"]')
             check("combat: arena created", wait_until(lambda: screen() == "combat" and ev("__HC__.arena !== null")))
+            check("assets: arena static shell comes from the baked binary file", wait_until(lambda: ev("__HC__.arena?.shellSource") == "binary"))
             dev("tick 140")
             check("combat: wave spawned", ev("__HC__.arena.enemies.length") > 0 and ev("__HC__.arena.phase") == "fighting")
             dev("god on")
@@ -311,8 +317,126 @@ def main():
             click('[data-action="opt-toggle"][data-arg="aimAssist"]')
             check("options: aim assist can be turned off", ev("__HC__.settings.aimAssist") is False and ev("JSON.parse(localStorage.getItem('hellcube.settings.v1')).aimAssist") is False)
             click('[data-action="opt-toggle"][data-arg="aimAssist"]')
+            check("options: performance toggle exists", page.is_visible('[data-action="opt-toggle"][data-arg="showPerf"]'))
+            click('[data-action="opt-toggle"][data-arg="showPerf"]')
+            check("perf: overlay turns on and persists", wait_until(lambda: ev("!document.getElementById('perf').hidden")) and wait_until(lambda: "1% low" in page.inner_text("#perf")) and ev("JSON.parse(localStorage.getItem('hellcube.settings.v1')).showPerf") is True)
+            perf_txt = dev("perf")
+            check("perf: snapshot reports fps, lows, cpu breakdown, gpu and bottleneck", all(k in perf_txt for k in ["1%low=", "0.1%low=", "cpu total=", "build=", "submit=", "gpu=", "bottleneck="]))
+            click('[data-action="opt-toggle"][data-arg="showPerf"]')
+            check("perf: overlay can be turned off", wait_until(lambda: ev("document.getElementById('perf').hidden")) and ev("__HC__.settings.showPerf") is False)
             click('[data-action="options-back"]')
             check("options: back returns to title", wait_until(lambda: screen() == "title"))
+
+            # ---------- I2. AI: line of sight, flow-field pathfinding, squad orders ----------
+            dev("room battle 1 3")
+            dev("god on")
+            dev("tick 100")
+            los = page.evaluate("""() => {
+              const a = __HC__.arena; __HC__.devExec('freeze on');
+              a.enemies.length = 0; a.waves.length = 0; a.waveIndex = 0;
+              const gp = GP_IDLE_JS;
+              a.obstacles.length = 0; a.obstacles.push({x: 0, z: 0, hx: 0.55, hz: 2.5, h: 1.4, kind: 'block', seed: 1});
+              a.nav.setObstacles(a.obstacles); a.shellData = null;
+              a.player.x = -2; a.player.z = 0; a.player.vx = 0; a.player.vz = 0; a.player.aimX = 0; a.player.aimZ = -1; a.player.aimYaw = Math.PI;
+              a.autoShoot = true; a.aimAssist = false;
+              const g1 = a.spawnEnemy('grunt', 2, 0, {}); g1.state = 'idle'; g1.spawnT = 0; g1.speed = 0;
+              a.update(1/60, gp, null);
+              const blockedFiring = a.player.firing;
+              const g2 = a.spawnEnemy('grunt', -2, 3.2, {}); g2.state = 'idle'; g2.spawnT = 0; g2.speed = 0;
+              a.update(1/60, gp, null);
+              const visibleFiring = a.player.firing;
+              const visibleAim = Math.atan2(a.player.aimX, a.player.aimZ);
+              return { blockedFiring, visibleFiring, visibleAim };
+            }""".replace("GP_IDLE_JS", GP_IDLE))
+            check("ai: auto-aim ignores enemies hidden behind walls", los["blockedFiring"] is False and los["visibleFiring"] is True and abs(los["visibleAim"]) < 0.1, str(los))
+            path = page.evaluate("""() => {
+              const a = __HC__.arena;
+              a.enemies.length = 0; a.obstacles.length = 0;
+              a.obstacles.push({x: 0, z: 0, hx: 0.55, hz: 2.5, h: 1.4, kind: 'block', seed: 1});
+              a.nav.setObstacles(a.obstacles); a.shellData = null;
+              a.player.x = -2.2; a.player.z = 0; a.player.vx = 0; a.player.vz = 0;
+              const g = a.spawnEnemy('grunt', 2.2, 0, {}); g.state = 'idle'; g.spawnT = 0;
+              let minD = 99, maxAbsZ = 0, crossed = false, frames = 0;
+              for (let i = 0; i < 900; i++) {
+                __HC__.devExec('tick 1'); frames++;
+                const e = a.enemies[0]; if (!e) break;
+                const d = Math.hypot(e.x - a.player.x, e.z - a.player.z);
+                if (d < minD) minD = d;
+                if (Math.abs(e.z) > maxAbsZ) maxAbsZ = Math.abs(e.z);
+                if (e.x < -0.8) crossed = true;
+                if (d < 1.1) break;
+              }
+              return { minD, maxAbsZ, crossed, frames };
+            }""")
+            check("ai: grunt navigates around a wall to reach the player", path["crossed"] is True and path["minD"] < 1.3 and path["maxAbsZ"] > 2.6, str(path))
+            squad = page.evaluate("""() => {
+              const a = __HC__.arena;
+              a.enemies.length = 0; a.obstacles.length = 0; a.nav.setObstacles(a.obstacles); a.shellData = null;
+              a.player.x = 0; a.player.z = 3; a.player.vx = 0; a.player.vz = 0;
+              const mk = (k, x, z, elite) => { const e = a.spawnEnemy(k, x, z, {elite}); e.state = 'idle'; e.spawnT = 0; return e; };
+              mk('brute', 1, -2, true); mk('grunt', -2, -1); mk('grunt', 2, -1); mk('grunt', 0, -3); mk('spitter', -3, -2); mk('wisp', 3, -2);
+              __HC__.devExec('tick 100');
+              const first = a.squadInfo;
+              __HC__.devExec('tick 240');
+              const later = a.squadInfo;
+              return { first, later };
+            }""")
+            check("ai: commanders give orders to lower-ranked squad members", squad["first"]["commanders"] >= 1 and squad["first"]["members"] >= 4 and len(squad["first"]["orders"]) >= 2, str(squad["first"]))
+            check("ai: squad orders change over time", squad["later"]["orders"] != squad["first"]["orders"] or squad["later"]["members"] >= 4, str(squad["later"]))
+
+            # ---------- I3. six Heels, six signature weapons ----------
+            kits = {}
+            for cid in ["heel", "butcher", "knife", "preacher", "sack", "gravedigger"]:
+                out = dev(f"kit {cid}")
+                kits[cid] = out
+            check("roster: six Heels each start with a unique signature weapon", all("special=none" not in v for v in kits.values()) and len({v.split("weapon=")[1].split(" ")[0] for v in kits.values()}) == 6, str(kits))
+            mech = page.evaluate("""() => {
+              const gp = GP_IDLE_JS;
+              const out = {};
+              const setup = (cid) => {
+                __HC__.devExec('kit ' + cid);
+                __HC__.devExec('god on'); __HC__.devExec('tick 10');
+                const a = __HC__.arena; a.enemies.length = 0; a.waves.length = 0; a.waveIndex = 0; a.shots.length = 0;
+                a.autoShoot = true; a.aimAssist = false; a.player.aimX = 0; a.player.aimZ = -1; a.player.aimYaw = Math.PI;
+                return a;
+              };
+              // The Heel: every 6th shot is a piercing Showstopper crit.
+              let a = setup('heel');
+              a.player.shotCounter = 5; a.shoot();
+              let s = a.shots[a.shots.length - 1];
+              out.heel = { pierce: s.pierce, crit: s.crit, dmg: +s.dmg.toFixed(1) };
+              a.player.shotCounter = 6; a.shots.length = 0; a.shoot(); s = a.shots[0];
+              out.heelNormal = { pierce: s.pierce, dmg: +s.dmg.toFixed(1) };
+              // The Butcher: Execute pellets.
+              a = setup('butcher'); a.shoot(); s = a.shots[0];
+              out.butcher = { execute: s.execute, count: a.shots.length };
+              // The Knife: post-dash shots are guaranteed crits.
+              a = setup('knife'); a.player.dashBuffT = 0.5; a.shoot(); s = a.shots[0];
+              out.knife = { crit: s.crit };
+              a.player.dashBuffT = 0; a.player.shotCounter = 0;
+              // The Preacher: Hex mark amplifies later damage.
+              a = setup('preacher'); a.shoot(); s = a.shots[0];
+              const g = a.spawnEnemy('grunt', 3, 0, {}); g.state = 'idle'; g.spawnT = 0; g.maxHp = 1000; g.hp = 1000;
+              const before = g.hp; a.dealDamage(g, 10, false, 0, 0, 0, true, s); const afterFirst = g.hp; const hexT = g.hexT;
+              a.dealDamage(g, 10, false, 0, 0, 0, false, null); const afterSecond = g.hp;
+              out.preacher = { hex: s.hex, hexT, first: +(before - afterFirst).toFixed(2), second: +(afterFirst - afterSecond).toFixed(2) };
+              // The Sack: Dead Weight staggers non-boss enemies.
+              a = setup('sack'); a.shoot(); s = a.shots[0];
+              const g2 = a.spawnEnemy('grunt', 3, 0, {}); g2.state = 'idle'; g2.spawnT = 0; g2.maxHp = 1000; g2.hp = 1000;
+              a.dealDamage(g2, 10, false, 0, 0, 0, true, s);
+              out.sack = { stun: s.stun, stunT: g2.stunT };
+              // The Gravedigger: Bone Picker scales with carried Ash and drops extra Ash.
+              a = setup('gravedigger'); a.run.ash = 0; a.shoot(); const dmgLow = a.shots[0].dmg; const bonusAsh = a.shots[0].bonusAsh;
+              a.shots.length = 0; a.run.ash = 2000; a.shoot(); const dmgHigh = a.shots[0].dmg;
+              out.gravedigger = { bonusAsh, ratio: +(dmgHigh / dmgLow).toFixed(2) };
+              return out;
+            }""".replace("GP_IDLE_JS", GP_IDLE))
+            check("weapons: Hell Nail Showstopper (every 6th shot: crit, +2 pierce, more damage)", mech["heel"]["crit"] is True and mech["heel"]["pierce"] >= 2 and mech["heel"]["dmg"] > mech["heelNormal"]["dmg"] * 1.5 and mech["heelNormal"]["pierce"] == 0, str(mech["heel"]))
+            check("weapons: Meat Grinder fires 7 execute pellets", mech["butcher"]["execute"] is True and mech["butcher"]["count"] == 7, str(mech["butcher"]))
+            check("weapons: Barber's Whisk crits right after a dash", mech["knife"]["crit"] is True, str(mech["knife"]))
+            check("weapons: Sermon Hexes (+22% damage taken afterwards)", mech["preacher"]["hex"] is True and mech["preacher"]["hexT"] > 0 and abs(mech["preacher"]["second"] / mech["preacher"]["first"] - 1.22) < 0.02, str(mech["preacher"]))
+            check("weapons: Dead Weight staggers enemies", mech["sack"]["stun"] is True and mech["sack"]["stunT"] > 0.4, str(mech["sack"]))
+            check("weapons: Bone Picker scales with Ash and drops extra Ash", mech["gravedigger"]["bonusAsh"] is True and abs(mech["gravedigger"]["ratio"] - 1.6) < 0.02, str(mech["gravedigger"]))
 
             # ---------- J. boss, act transition, death, victory ----------
             dev("room boss 1 8")

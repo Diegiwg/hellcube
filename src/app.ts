@@ -1,6 +1,8 @@
 import { CubeRenderer } from "./engine/renderer";
 import { Input, FrameInput } from "./engine/input";
 import { AudioEngine, SfxName } from "./engine/audio";
+import { PerfMeter } from "./engine/perf";
+import { assets } from "./engine/assets";
 import { Rng, randomSeed } from "./engine/rng";
 import { clamp, Vec3 } from "./engine/math";
 import {
@@ -36,6 +38,7 @@ import { Arena, PlayerState } from "./game/arena";
 import * as models from "./game/models";
 import { Hud } from "./ui/hud";
 import { DevConsole } from "./ui/dev";
+import { PerfOverlay } from "./ui/perf";
 import { paintIcons } from "./ui/icons";
 import {
   CreateState,
@@ -103,6 +106,10 @@ export class App {
   readonly audio: AudioEngine;
   readonly hud: Hud;
   readonly dev: DevConsole;
+  readonly perf = new PerfMeter();
+  readonly perfOverlay: PerfOverlay;
+  readonly assets = assets;
+  private runtimeErrorCount = 0;
 
   settings: Settings;
   campaign: Campaign | null = null;
@@ -164,6 +171,7 @@ export class App {
     this.toastEl = document.getElementById("toast") as HTMLElement;
     this.hud = new Hud(document.getElementById("hud") as HTMLElement, this.floaters, this.vignette);
     this.dev = new DevConsole((cmd) => this.devExec(cmd));
+    this.perfOverlay = new PerfOverlay(document.getElementById("app") as HTMLElement);
     this.create = this.freshCreateState();
 
     this.bindDom();
@@ -605,21 +613,54 @@ export class App {
     const h = Math.max(1, window.innerHeight);
     const aspect = w / h;
     if (this.arena) {
-      const cam = this.arena.getCamera(aspect, this.settings.shake);
+      const arena = this.arena;
+      const cam = arena.getCamera(aspect, this.settings.shake);
+      let t = performance.now();
       this.renderer.begin();
-      this.arena.fillScene(this.renderer, this.time);
+      arena.fillScene(this.renderer, this.time);
+      this.perf.add("build", performance.now() - t);
+      t = performance.now();
       this.renderer.end(cam, {
-        time: this.arena.time,
-        flash: this.arena.flash,
-        flashColor: this.arena.flashColor,
+        time: arena.time,
+        flash: arena.flash,
+        flashColor: arena.flashColor,
         bloom: 1.15,
       });
+      this.perf.add("submit", performance.now() - t);
       if (this.screen === "combat" && !this.overlay && this.run) {
-        this.hud.update(this.arena, this.run, this.renderer, this.settings, rawDt);
+        t = performance.now();
+        this.hud.update(arena, this.run, this.renderer, this.settings, rawDt);
+        this.perf.add("hud", performance.now() - t);
       }
     } else {
+      const t = performance.now();
       this.renderShowcase(aspect);
+      const elapsed = performance.now() - t;
+      this.perf.add("build", elapsed * 0.6);
+      this.perf.add("submit", elapsed * 0.4);
     }
+    this.updatePerfOverlay();
+  }
+
+  private updatePerfOverlay(): void {
+    if (!this.settings.showPerf) {
+      this.perfOverlay.hide();
+      return;
+    }
+    const a = this.arena;
+    this.perfOverlay.update(
+      this.perf,
+      this.renderer.info(),
+      {
+        enemies: a ? a.enemies.length : 0,
+        bullets: a ? a.bullets.length : 0,
+        particles: a ? a.particles.length : 0,
+        decals: a ? a.decals.length : 0,
+        floaters: a ? a.texts.length : 0,
+        screen: this.screen,
+      },
+      performance.now(),
+    );
   }
 
   /** Living 3D diorama rendered behind menus: the arena, a posing Heel and some loot. */
@@ -664,6 +705,8 @@ export class App {
       weaponKick: 0,
       firing: false,
       trailT: 0,
+      shotCounter: 0,
+      dashBuffT: 0,
     };
     const pickups = [
       { x: -3.3, z: 0.2, vx: 0, vz: 0, kind: "ash" as const, value: 1, age: 0, dead: false },
@@ -674,7 +717,8 @@ export class App {
 
     const r = this.renderer;
     r.begin();
-    models.drawArenaShell(r, act, "open", [], t, t);
+    models.drawArenaShell(r, act, "open", []);
+    models.drawArenaDynamic(r, act, [], t);
     models.drawPortal(r, 0, -5.2, 1, t, act);
     models.drawPickups(r, pickups, t);
     models.drawPlayer(r, fake, char, { weapon: null, armor: null, trinket: null }, weapon, t, {} as BuildStats);
@@ -694,6 +738,7 @@ export class App {
 
   private frame = (now: number): void => {
     requestAnimationFrame(this.frame);
+    const tFrame = performance.now();
     const realDt = Math.max(0.0001, (now - this.lastTime) / 1000);
     const rawDt = Math.min(0.05, realDt);
     this.lastTime = now;
@@ -708,7 +753,9 @@ export class App {
       this.debug.fpsT = 0;
     }
 
+    let t = performance.now();
     const frame = this.input.poll(rawDt);
+    this.perf.add("input", performance.now() - t);
     if (frame.anyPressed) this.audio.unlock();
 
     if (this.toastT > 0) {
@@ -729,31 +776,66 @@ export class App {
 
     const consoleOpen = this.dev.open;
 
-    if (this.overlay) {
-      if (!consoleOpen) this.handleUiFrame(frame, true);
-    } else if (this.screen === "combat" && this.arena) {
-      if (dt > 0) {
-        const arena = this.arena;
-        if (arena.hitstop > 0) {
-          arena.hitstop = Math.max(0, arena.hitstop - rawDt);
-        } else {
-          arena.autoShoot = this.settings.autoShoot;
-          arena.aimAssist = this.settings.aimAssist;
-          const mouseWorld = frame.aimMode === "mouse" ? this.renderer.screenToGround(frame.mouseX, frame.mouseY, 0.5) : null;
-          arena.update(dt, frame, mouseWorld);
-          if (this.run && this.arena === arena) this.run.hp = arena.player.hp;
+    try {
+      if (this.overlay) {
+        if (!consoleOpen) {
+          t = performance.now();
+          this.handleUiFrame(frame, true);
+          this.perf.add("ui", performance.now() - t);
         }
+      } else if (this.screen === "combat" && this.arena) {
+        if (dt > 0) {
+          const arena = this.arena;
+          if (arena.hitstop > 0) {
+            arena.hitstop = Math.max(0, arena.hitstop - rawDt);
+          } else {
+            arena.autoShoot = this.settings.autoShoot;
+            arena.aimAssist = this.settings.aimAssist;
+            const mouseWorld = frame.aimMode === "mouse" ? this.renderer.screenToGround(frame.mouseX, frame.mouseY, 0.5) : null;
+            t = performance.now();
+            arena.update(dt, frame, mouseWorld);
+            this.perf.add("sim", performance.now() - t);
+            if (this.run && this.arena === arena) this.run.hp = arena.player.hp;
+          }
+        }
+        if (!consoleOpen && this.screen === "combat" && this.arena) {
+          if (frame.pausePressed) this.openOverlay("character");
+          else if (frame.inventoryPressed) this.openOverlay("inventory");
+        }
+      } else if (!consoleOpen) {
+        t = performance.now();
+        this.handleUiFrame(frame, false);
+        this.perf.add("ui", performance.now() - t);
       }
-      if (!consoleOpen && this.screen === "combat" && this.arena) {
-        if (frame.pausePressed) this.openOverlay("character");
-        else if (frame.inventoryPressed) this.openOverlay("inventory");
-      }
-    } else if (!consoleOpen) {
-      this.handleUiFrame(frame, false);
+    } catch (err) {
+      this.handleRuntimeError(err);
     }
 
-    this.renderScene(rawDt);
+    try {
+      this.renderScene(rawDt);
+    } catch (err) {
+      // A rendering failure must never leave the simulation running invisibly.
+      console.error("[HELLCUBE] render error:", err);
+      this.perfOverlay.hide();
+      this.handleRuntimeError(err);
+    }
+    this.perf.endFrame(realDt * 1000, performance.now() - tFrame);
   };
+
+  /** Keeps a runtime exception from turning into an endless "ghost" simulation: log it and pause safely. */
+  private handleRuntimeError(err: unknown): void {
+    this.runtimeErrorCount++;
+    if (this.runtimeErrorCount <= 5) console.error("[HELLCUBE] runtime error:", err);
+    if (this.overlay) return;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (this.screen === "combat" && this.run && this.arena) {
+      this.debug.frozen = false;
+      this.openOverlay("character");
+      this.toast(`A glitch paused the game (${msg.slice(0, 70)}). Resume to continue.`, 5);
+    } else {
+      this.toast(`Something went wrong: ${msg.slice(0, 80)}`, 4);
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Persistence helpers
@@ -805,7 +887,8 @@ export class App {
     const ilvl = itemLevelFor(c.unlockedAct, 4);
     const slots: Slot[] = ["weapon", "armor", "trinket", "weapon"];
     rng.shuffle(slots);
-    const items = slots.map((slot) => generateItem(rng, ilvl, { slot, rarityBoost: 0.18 }));
+    const weaponId = getCharacter(c.characterId).weapon;
+    const items = slots.map((slot) => generateItem(rng, ilvl, { slot, rarityBoost: 0.18, weaponId }));
     this.hubShop = {
       items,
       healCost: 0,
@@ -1524,8 +1607,8 @@ export class App {
 
       // ----- Options -----
       case "opt-toggle": {
-        const key = arg as "muted" | "shake" | "damageNumbers" | "autoShoot" | "aimAssist";
-        if (key === "muted" || key === "shake" || key === "damageNumbers" || key === "autoShoot" || key === "aimAssist") {
+        const key = arg as "muted" | "shake" | "damageNumbers" | "autoShoot" | "aimAssist" | "showPerf";
+        if (key === "muted" || key === "shake" || key === "damageNumbers" || key === "autoShoot" || key === "aimAssist" || key === "showPerf") {
           this.settings[key] = !this.settings[key];
           this.applyAudioSettings();
           saveSettings(this.settings);
@@ -1533,8 +1616,9 @@ export class App {
             this.arena.autoShoot = this.settings.autoShoot;
             this.arena.aimAssist = this.settings.aimAssist;
           }
+          if (key === "showPerf") this.perfOverlay.reset();
           this.sfx("click");
-          const short = key === "damageNumbers" ? "damage" : key === "autoShoot" ? "autoshoot" : key === "aimAssist" ? "aimassist" : key;
+          const short = key === "damageNumbers" ? "damage" : key === "autoShoot" ? "autoshoot" : key === "aimAssist" ? "aimassist" : key === "showPerf" ? "perf" : key;
           this.renderAll(this.overlay ? `ov-opt-${short}` : `opt-${short}`);
         }
         break;
@@ -1672,9 +1756,12 @@ export class App {
           "  give <weapon|armor|trinket|random|baseId> [rarity] [ilvl]",
           "  consume <blood|hellfire> [n]",
           "  room <battle|elite|boss> [act] [depth]   jump straight into an arena",
+          "  kit <heel> [act] [depth]     restart a roguelike arena as a specific Heel (test their weapon)",
           "  goto <title|hub|map|roguelike|create>",
           "  nextact | win | die          jump to act / force victory / force death",
           "  tp <x> <z>                   teleport the player",
+          "  perf [on|off|toggle|reset]   performance overlay / print a perf snapshot",
+          "  assets                       show the baked binary asset pack status",
           "  state                        print current state",
         ].join("\n");
       case "freeze": {
@@ -1847,8 +1934,9 @@ export class App {
         const ilvlArg = a3 ? parseInt(a3, 10) : undefined;
         const ilvl = ilvlArg && Number.isFinite(ilvlArg) ? ilvlArg : this.run ? itemLevelFor(this.run.act, this.run.depth) : itemLevelFor(this.campaign?.unlockedAct ?? 1, 4);
         let item: Item;
+        const sigWeapon = getCharacter(this.run ? this.run.characterId : this.campaign ? this.campaign.characterId : "heel").weapon;
         if (target === "weapon" || target === "armor" || target === "trinket") {
-          item = generateItem(rng, ilvl, { slot: target as Slot, rarityBoost: 0.25 });
+          item = generateItem(rng, ilvl, { slot: target as Slot, rarityBoost: 0.25, weaponId: sigWeapon });
         } else if (target === "random") {
           item = generateItem(rng, ilvl, { rarityBoost: 0.25 });
         } else {
@@ -1932,6 +2020,18 @@ export class App {
           this.renderAll("rest-heal");
         }
         return `node=${type} act=${act} depth=${depth}`;
+      }
+      case "kit": {
+        const id = (a1 ?? "").toLowerCase();
+        if (!CHARACTERS.some((c) => c.id === id)) return `usage: kit <${CHARACTERS.map((c) => c.id).join("|")}> [act] [depth]`;
+        this.run = startRoguelikeRun(id);
+        this.run.act = clamp(parseInt(a2 ?? "1", 10) || 1, 1, FINAL_ACT);
+        this.run.depth = clamp(parseInt(a3 ?? "3", 10) || 3, 1, 8);
+        this.run.nodeType = "battle";
+        this.run.hp = runMaxHp(this.run);
+        this.startCombat();
+        const w = this.run.equipment.weapon;
+        return `kit=${id} weapon=${w?.defId} (${w?.name}) special=${w?.weapon?.special ?? "none"}`;
       }
       case "goto": {
         const dest = (a1 ?? "").toLowerCase();
@@ -2024,6 +2124,40 @@ export class App {
         this.arena.player.z = clamp(z, -7, 7);
         return `player at ${this.arena.player.x.toFixed(1)}, ${this.arena.player.z.toFixed(1)}`;
       }
+      case "perf": {
+        if (a1 === "on" || a1 === "off" || a1 === "toggle") {
+          this.settings.showPerf = a1 === "on" ? true : a1 === "off" ? false : !this.settings.showPerf;
+          saveSettings(this.settings);
+          this.perfOverlay.reset();
+          this.renderAll();
+          return `showPerf=${this.settings.showPerf}`;
+        }
+        if (a1 === "reset") {
+          this.perf.reset();
+          return "perf window reset";
+        }
+        const s = this.perf.snapshot();
+        const info = this.renderer.info();
+        return [
+          `fps now=${s.fpsNow.toFixed(1)} avg=${s.fpsAvg.toFixed(1)} 1%low=${s.fpsLow1.toFixed(1)} 0.1%low=${s.fpsLow01.toFixed(1)}`,
+          `frame ms avg=${s.avgMs.toFixed(2)} max=${s.maxMs.toFixed(2)} min=${s.minMs.toFixed(2)} jank=${s.jankPct.toFixed(1)}% samples=${s.samples}`,
+          `cpu total=${s.cpuMs.toFixed(2)}ms (${s.cpuPct.toFixed(0)}%) sim=${s.simMs.toFixed(2)} build=${s.buildMs.toFixed(2)} submit=${s.submitMs.toFixed(2)} hud=${s.hudMs.toFixed(2)} ui=${(s.uiMs + s.inputMs).toFixed(2)}`,
+          `bottleneck=${s.bottleneck}`,
+          `gpu=${info.gpu} hdr=${info.hdr} res=${info.width}x${info.height} cubes=${info.instances}/${info.maxInstances}`,
+        ].join("\n");
+      }
+      case "assets": {
+        const m = this.assets.manifest;
+        const lines = [`assets: ${this.assets.summary}`];
+        if (m) {
+          const shells = Object.entries(m.shells).map(([k, v]) => `${k}:${v.cubes}c/${(v.bytes / 1024).toFixed(1)}KB`).join("  ");
+          lines.push(`manifest: ${m.generator}`);
+          lines.push(`icons: ${m.icons.file} ${m.icons.models} models / ${m.icons.boxes} boxes / ${m.icons.bytes} bytes`);
+          lines.push(`shells: ${shells}`);
+        }
+        if (this.arena) lines.push(`current arena shell source: ${this.arena.shellSource ?? "not built yet"}`);
+        return lines.join("\n");
+      }
       case "state":
       case "info": {
         const lines = [`screen=${this.screen} overlay=${this.overlay?.tab ?? "none"} devOpen=${this.dev.open} fps=${this.debug.fps} frozen=${this.debug.frozen} speed=${this.debug.timeScale} god=${this.debug.god}`];
@@ -2032,7 +2166,7 @@ export class App {
         }
         if (this.campaign) lines.push(`campaign: ${this.campaign.name} (${this.campaign.characterId}) lvl=${this.campaign.level} ash=${this.campaign.ash} torment=${this.campaign.torment} unlockedAct=${this.campaign.unlockedAct} runs=${this.campaign.stats.runs} wins=${this.campaign.stats.wins}`);
         if (this.arena) {
-          lines.push(`arena: phase=${this.arena.phase} wave=${this.arena.waveInfo.index + 1}/${this.arena.waveInfo.total} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp}`);
+          lines.push(`arena: phase=${this.arena.phase} wave=${this.arena.waveInfo.index + 1}/${this.arena.waveInfo.total} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp} shell=${this.arena.shellSource ?? "pending"}`);
         }
         return lines.join("\n");
       }

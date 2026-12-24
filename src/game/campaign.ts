@@ -40,6 +40,8 @@ export interface Settings {
   autoShoot: boolean;
   /** Gently bend aim toward nearby enemies. Disable together with autoShoot for fully manual aim + fire. */
   aimAssist: boolean;
+  /** Performance overlay (FPS, lows, frame-time graph, CPU breakdown, GPU info). */
+  showPerf: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   damageNumbers: true,
   autoShoot: true,
   aimAssist: true,
+  showPerf: false,
 };
 
 const CAMPAIGN_KEY = "hellcube.campaign.v1";
@@ -92,6 +95,7 @@ export function loadSettings(): Settings {
       damageNumbers: parsed.damageNumbers !== false,
       autoShoot: parsed.autoShoot !== false,
       aimAssist: parsed.aimAssist !== false,
+      showPerf: parsed.showPerf === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

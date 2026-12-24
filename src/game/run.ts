@@ -303,7 +303,8 @@ export function createReward(run: RunState, source: "battle" | "elite" | "treasu
   const rng = run.rng;
   const ilvl = itemLevelFor(run.act, run.depth);
   const boost = source === "elite" ? 0.32 : source === "treasure" ? 0.22 : 0;
-  const items = generateRewardChoices(rng, ilvl, { rarityBoost: boost, count: 3 });
+  const weaponId = getCharacter(run.characterId).weapon;
+  const items = generateRewardChoices(rng, ilvl, { rarityBoost: boost, count: 3, weaponId });
   const base = source === "elite" ? 16 + run.depth * 3 + run.act * 5 : source === "treasure" ? 12 + run.depth * 2 + run.act * 4 : 7 + run.depth * 2 + run.act * 3;
   const ash = Math.max(4, Math.round(base + rng.range(-2, 3)));
   let consumable: ConsumableId | undefined;
@@ -351,7 +352,8 @@ export function createShop(run: RunState): ShopOffer {
   const ilvl = itemLevelFor(run.act, run.depth);
   const slots: Slot[] = ["weapon", "armor", "trinket", "weapon"];
   rng.shuffle(slots);
-  const items: Item[] = slots.map((slot) => generateItem(rng, ilvl, { slot, rarityBoost: 0.18 }));
+  const weaponId = getCharacter(run.characterId).weapon;
+  const items: Item[] = slots.map((slot) => generateItem(rng, ilvl, { slot, rarityBoost: 0.18, weaponId }));
   const healCost = 22 + run.depth * 4 + (run.act - 1) * 12;
   return {
     items,

@@ -1,6 +1,6 @@
 import { Attrs, ATTRS, ATTR_INFO, ATTR_BASE, ATTR_MAX, ATTR_FREE_POINTS, BuildStats, ConsumableId, Equipment, Item, MAX_LEVEL, NodeType, NODE_INFO, Rarity, RARITY_INFO, Slot, TRAIT_PICKS } from "../game/types";
 import { CHARACTERS, TRAITS, getCharacter, getTrait } from "../game/data/characters";
-import { CONSUMABLE_DEFS, consumableBuyPrice, consumableSellPrice, itemStatLines } from "../game/data/items";
+import { CONSUMABLE_DEFS, WEAPON_BASES, consumableBuyPrice, consumableSellPrice, itemStatLines } from "../game/data/items";
 import { ACTS, FINAL_ACT, ROOM_MODIFIERS, getAct } from "../game/data/acts";
 import { ActMap, MapNode } from "../game/map";
 import { Campaign, Settings } from "../game/campaign";
@@ -158,13 +158,17 @@ function characterDetailHtml(ch: (typeof CHARACTERS)[number]): string {
       </div>
       <p class="cd-blurb">${esc(ch.blurb)}</p>
       <div class="cd-passive"><span class="tag">PASSIVE</span> <b>${esc(ch.passiveName)}</b> — ${esc(ch.passiveDesc)}</div>
-      <div class="cd-start"><span class="tag">STARTS WITH</span> ${esc(weaponName(ch.weapon))}${Object.keys(ch.attrBonus).length ? ` · Bonus: ${Object.entries(ch.attrBonus).map(([k, v]) => `+${v} ${ATTR_INFO[k as keyof Attrs].name}`).join(", ")}` : ""}</div>
+      <div class="cd-start"><span class="tag">SIGNATURE WEAPON</span> <b>${esc(weaponName(ch.weapon))}</b>${weaponPerk(ch.weapon) ? ` — ${esc(weaponPerk(ch.weapon))}` : ""}</div>
+      ${Object.keys(ch.attrBonus).length ? `<div class="cd-start"><span class="tag">BONUS</span> ${Object.entries(ch.attrBonus).map(([k, v]) => `+${v} ${ATTR_INFO[k as keyof Attrs].name}`).join(", ")}</div>` : ""}
     </div>`;
 }
 
 function weaponName(id: string): string {
-  const names: Record<string, string> = { nailgun: "Nailgun", scattergun: "Scattergun", repeater: "Repeater", handcannon: "Hand Cannon", hexorb: "Hex Orb" };
-  return names[id] ?? id;
+  return WEAPON_BASES[id]?.name ?? id;
+}
+
+function weaponPerk(id: string): string {
+  return WEAPON_BASES[id]?.perk ?? "";
 }
 
 function summaryStatsHtml(stats: BuildStats, chId: string): string {
@@ -895,7 +899,7 @@ export function howToScreenHtml(): string {
           <li><b>Descend.</b> Each circle of Hell is a branching map of 8 depths. Pick your path: fights, elites, markets, bonfires, caches, and the Warden at the top.</li>
           <li><b>Dodge bullets, not geometry.</b> Enemy bullets are bright cubes. Dash gives brief invulnerability — dash <i>through</i> danger, not away from it.</li>
           <li><b>Get loot.</b> Clear rooms to pick one of three items. Rarities go Common → Uncommon → Rare → Epic → Cursed. Cursed items are strong but carry a drawback.</li>
-          <li><b>Build a monster.</b> Weapons, armor, trinkets and traits stack. Crits, lifesteal, projectiles, pierce, dash builds — experiment.</li>
+          <li><b>Build a monster.</b> Every Heel has a unique signature weapon with its own perk, and weapon loot is always an upgrade of that weapon. Armor, trinkets and traits stack on top: crits, lifesteal, projectiles, pierce, dash builds — experiment.</li>
           <li><b>Spend Ash.</b> Buy and sell at markets, then bring your loot home to The Block.</li>
           <li><b>Campaign:</b> keep levels, gear and Ash across runs. Spend attribute points, raise Torment after each victory, unlock later circles.</li>
           <li><b>Roguelike:</b> one life, no meta progression, pure skill. All three circles or nothing.</li>
@@ -927,6 +931,8 @@ export function optionsScreenHtml(o: { settings: Settings; campaignExists: boole
         <h3>GAMEPLAY</h3>
         <button class="btn btn-block ${s.shake ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="shake" data-fid="opt-shake">SCREEN SHAKE: ${s.shake ? "ON" : "OFF"}</button>
         <button class="btn btn-block ${s.damageNumbers ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="damageNumbers" data-fid="opt-damage">DAMAGE NUMBERS: ${s.damageNumbers ? "ON" : "OFF"}</button>
+        <button class="btn btn-block ${s.showPerf ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="showPerf" data-fid="opt-perf">PERFORMANCE OVERLAY: ${s.showPerf ? "ON" : "OFF"}</button>
+        <p class="side-note">Overlay shows FPS, 1% / 0.1% lows, frame-time graph, CPU breakdown (simulation, cube building, GL submit, HUD/UI), cube count and which GPU is rendering.</p>
         <h3>COMBAT ASSISTS</h3>
         <button class="btn btn-block ${s.autoShoot ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="autoShoot" data-fid="opt-autoshoot">AUTO SHOOT: ${s.autoShoot ? "ON" : "OFF"}</button>
         <p class="side-note">ON: fires automatically toward your aim. On a gamepad with the right stick idle, it locks onto the nearest enemy. OFF: the right stick only aims — you fire with RT (or LMB on mouse).</p>
@@ -1076,6 +1082,7 @@ function optionsBodyHtml(o: { settings: Settings; campaignExists: boolean; confi
         <h3>GAMEPLAY</h3>
         <button class="btn btn-block ${s.shake ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="shake" data-fid="ov-opt-shake">SCREEN SHAKE: ${s.shake ? "ON" : "OFF"}</button>
         <button class="btn btn-block ${s.damageNumbers ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="damageNumbers" data-fid="ov-opt-damage">DAMAGE NUMBERS: ${s.damageNumbers ? "ON" : "OFF"}</button>
+        <button class="btn btn-block ${s.showPerf ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="showPerf" data-fid="ov-opt-perf">PERFORMANCE OVERLAY: ${s.showPerf ? "ON" : "OFF"}</button>
         <h3>COMBAT ASSISTS</h3>
         <button class="btn btn-block ${s.autoShoot ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="autoShoot" data-fid="ov-opt-autoshoot">AUTO SHOOT: ${s.autoShoot ? "ON" : "OFF"}</button>
         <button class="btn btn-block ${s.aimAssist ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="aimAssist" data-fid="ov-opt-aimassist">AIM ASSIST: ${s.aimAssist ? "ON" : "OFF"}</button>

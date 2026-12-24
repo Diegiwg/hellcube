@@ -2928,3 +2928,103 @@ body.dev-open .hud-bottom {
     transition-duration: 0.001s !important;
   }
 }
+
+/* ---------- Performance overlay ---------- */
+#perf {
+  position: absolute;
+  left: 12px;
+  top: 96px;
+  z-index: 18;
+  width: 296px;
+  padding: 8px 10px 7px;
+  background: rgba(6, 9, 14, 0.88);
+  border: 1px solid #2a4a66;
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: #cfe6ff;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#perf[hidden] {
+  display: none !important;
+}
+.perf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.perf-title {
+  color: #7cc4ff;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  font-size: 10px;
+}
+.perf-fps {
+  font-weight: 700;
+  font-size: 12px;
+}
+.perf-fps.good {
+  color: #74e08a;
+}
+.perf-fps.ok {
+  color: #ffd24a;
+}
+.perf-fps.bad {
+  color: #ff5c5c;
+}
+.perf-graph {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border-radius: 3px;
+  margin-bottom: 5px;
+}
+.perf-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.5;
+}
+.perf-row span {
+  color: #7a95ad;
+  flex: none;
+}
+.perf-row b {
+  color: #e6f2ff;
+  font-weight: 600;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perf-gpu {
+  max-width: 178px;
+  display: inline-block;
+}
+.perf-sep {
+  height: 1px;
+  background: rgba(124, 196, 255, 0.18);
+  margin: 4px 0;
+}
+.perf-foot {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(124, 196, 255, 0.18);
+  text-align: center;
+  font-weight: 700;
+  font-size: 10px;
+}
+.perf-foot.cpu {
+  color: #ffb347;
+}
+.perf-foot.gpu {
+  color: #cf8bff;
+}
+.perf-foot.ok {
+  color: #74e08a;
+}

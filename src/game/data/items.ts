@@ -13,6 +13,7 @@ import {
   RARITY_INFO,
   Rarity,
   Slot,
+  WeaponSpecial,
   WeaponSpec,
 } from "../types";
 
@@ -21,8 +22,155 @@ interface WeaponBase {
   name: string;
   icon: string;
   blurb: string;
-  spec: Omit<WeaponSpec, "archetype">;
+  /** Signature perk text for Heel weapons. */
+  perk?: string;
+  special?: WeaponSpecial;
+  /** True for the six unique Heel weapons (loot for a Heel is always rolled from their own weapon). */
+  signature?: boolean;
+  spec: Omit<WeaponSpec, "archetype" | "perk" | "special">;
 }
+
+/** The six unique Heel weapons. Each one defines how its character wants to build. */
+export const SIGNATURE_WEAPONS: Record<string, WeaponBase> = {
+  hellnail: {
+    id: "hellnail",
+    name: "Hell Nail",
+    icon: "hellnail",
+    signature: true,
+    special: "showstopper",
+    perk: "Showstopper: every 6th shot deals ×2.6 damage, pierces +2 and is a guaranteed crit.",
+    blurb: "The Heel's own nailgun. Every sixth nail is pure showmanship — and it hurts.",
+    spec: {
+      damage: 9.5,
+      rate: 5.2,
+      speed: 28,
+      count: 1,
+      spread: 0.03,
+      pierce: 0,
+      life: 1.15,
+      size: 0.16,
+      homing: 0,
+      knockback: 0.35,
+      heavy: false,
+      color: rgb(0xffd76a),
+    },
+  },
+  meatgrinder: {
+    id: "meatgrinder",
+    name: "Meat Grinder",
+    icon: "meatgrinder",
+    signature: true,
+    special: "execute",
+    perk: "Execute: pellets deal ×1.8 damage to enemies below 35% HP.",
+    blurb: "A mouthful of rusted teeth. Gets up close, then turns dinner into dessert.",
+    spec: {
+      damage: 6.0,
+      rate: 1.5,
+      speed: 23,
+      count: 7,
+      spread: 0.62,
+      pierce: 0,
+      life: 0.4,
+      size: 0.15,
+      homing: 0,
+      knockback: 0.25,
+      heavy: false,
+      color: rgb(0xff9a4a),
+    },
+  },
+  whisk: {
+    id: "whisk",
+    name: "Barber's Whisk",
+    icon: "whisk",
+    signature: true,
+    special: "dash_crit",
+    perk: "Afterimage: for 0.85s after a dash, every shot is a guaranteed crit with +35% projectile speed.",
+    blurb: "Too fast to see, too sharp to argue with. Dash first, ask questions never.",
+    spec: {
+      damage: 4.2,
+      rate: 10.5,
+      speed: 29,
+      count: 1,
+      spread: 0.075,
+      pierce: 0,
+      life: 0.95,
+      size: 0.12,
+      homing: 0,
+      knockback: 0.15,
+      heavy: false,
+      color: rgb(0x7ff5ee),
+    },
+  },
+  sermon: {
+    id: "sermon",
+    name: "Sermon",
+    icon: "sermon",
+    signature: true,
+    special: "hex_mark",
+    perk: "Hexed: enemies hit are marked for 2.5s and take +22% damage from every source.",
+    blurb: "Three drifting hex-cubes that preach to the same congregation: whatever is in front of you.",
+    spec: {
+      damage: 9,
+      rate: 3.0,
+      speed: 17,
+      count: 3,
+      spread: 0.26,
+      pierce: 0,
+      life: 1.7,
+      size: 0.17,
+      homing: 5.0,
+      knockback: 0.1,
+      heavy: false,
+      color: rgb(0xc77bff),
+    },
+  },
+  deadweight: {
+    id: "deadweight",
+    name: "Dead Weight",
+    icon: "deadweight",
+    signature: true,
+    special: "heavy_stun",
+    perk: "Dead Weight: hits stagger non-boss enemies for 0.55s and knock them back harder.",
+    blurb: "Not so much a gun as a cannonball with a grudge. Slow, loud, and deeply unfair.",
+    spec: {
+      damage: 46,
+      rate: 1.35,
+      speed: 30,
+      count: 1,
+      spread: 0.015,
+      pierce: 2,
+      life: 1.3,
+      size: 0.3,
+      homing: 0,
+      knockback: 1.9,
+      heavy: true,
+      color: rgb(0xff5a3a),
+    },
+  },
+  bonepicker: {
+    id: "bonepicker",
+    name: "Bone Picker",
+    icon: "bonepicker",
+    signature: true,
+    special: "ash_power",
+    perk: "Greedy: +1% damage per 20 Ash carried (max +60%). Kills drop +1 extra Ash cube.",
+    blurb: "Every coin in your pocket makes it hit harder. The Gravedigger insists that is normal.",
+    spec: {
+      damage: 8.5,
+      rate: 4.2,
+      speed: 26,
+      count: 1,
+      spread: 0.05,
+      pierce: 0,
+      life: 1.0,
+      size: 0.17,
+      homing: 0,
+      knockback: 0.3,
+      heavy: false,
+      color: rgb(0xb8ff5a),
+    },
+  },
+};
 
 export const WEAPON_BASES: Record<string, WeaponBase> = {
   nailgun: {
@@ -250,6 +398,9 @@ export const CONSUMABLE_DEFS: Record<ConsumableId, ConsumableDef> = {
   },
 };
 
+// Signature weapons live in the same registry as the legacy base weapons.
+Object.assign(WEAPON_BASES, SIGNATURE_WEAPONS);
+
 // ---------------------------------------------------------------------------
 // Mod helpers
 // ---------------------------------------------------------------------------
@@ -331,6 +482,7 @@ export function itemStatLines(item: Item): string[] {
     if (w.heavy) tags.push("Heavy");
     if (w.count > 1 && w.spread > 0.2) tags.push("Spread");
     if (tags.length) lines.push(tags.join(" · "));
+    if (w.perk) lines.push(w.perk);
   }
   lines.push(...formatMods(item.mods));
   return lines;
@@ -463,6 +615,8 @@ export function makeItem(
     const s = weaponBase.spec;
     weapon = {
       archetype: weaponBase.id,
+      perk: weaponBase.perk,
+      special: weaponBase.special,
       damage: s.damage * (1 + 0.105 * (ilvl - 1)) * info.power,
       rate: s.rate,
       speed: s.speed,
@@ -513,6 +667,8 @@ export interface GenerateOpts {
   baseId?: string;
   /** Extra chance to roll rarer items (0..1+). */
   rarityBoost?: number;
+  /** When set, weapon loot is always rolled from this archetype (the Heel's signature weapon). */
+  weaponId?: string;
 }
 
 /** Rolls a random item appropriate for the given item level. */
@@ -520,7 +676,7 @@ export function generateItem(rng: Rng, ilvl: number, opts: GenerateOpts = {}): I
   const slot: Slot = opts.slot ?? rng.weighted<Slot>([["weapon", 0.4], ["armor", 0.3], ["trinket", 0.3]]);
   let baseId = opts.baseId;
   if (!baseId) {
-    if (slot === "weapon") baseId = rng.pick(WEAPON_IDS);
+    if (slot === "weapon") baseId = opts.weaponId && WEAPON_BASES[opts.weaponId] ? opts.weaponId : rng.pick(WEAPON_IDS);
     else if (slot === "armor") baseId = rng.pick(ARMOR_IDS);
     else baseId = rng.pick(TRINKET_IDS);
   }
@@ -528,14 +684,14 @@ export function generateItem(rng: Rng, ilvl: number, opts: GenerateOpts = {}): I
   return makeItem(rng, baseId, ilvl, rarity);
 }
 
-/** Three reward choices with distinct slots (when possible) so picks feel meaningful. */
-export function generateRewardChoices(rng: Rng, ilvl: number, opts: { rarityBoost?: number; count?: number } = {}): Item[] {
+/** Three reward choices with distinct slots (weapon = the Heel's own signature weapon, armor, trinket). */
+export function generateRewardChoices(rng: Rng, ilvl: number, opts: { rarityBoost?: number; count?: number; weaponId?: string } = {}): Item[] {
   const count = opts.count ?? 3;
   const slots: Slot[] = rng.shuffle<Slot>(["weapon", "armor", "trinket"]);
   const out: Item[] = [];
   for (let i = 0; i < count; i++) {
     const slot = i < slots.length ? slots[i] : undefined;
-    out.push(generateItem(rng, ilvl, { slot, rarityBoost: opts.rarityBoost ?? 0 }));
+    out.push(generateItem(rng, ilvl, { slot, rarityBoost: opts.rarityBoost ?? 0, weaponId: opts.weaponId }));
   }
   return out;
 }

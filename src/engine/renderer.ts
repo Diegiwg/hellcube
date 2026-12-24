@@ -134,6 +134,20 @@ void main() {
   o = vec4(max(col, 0.0), 1.0);
 }`;
 
+export interface RendererInfo {
+  gpu: string;
+  vendor: string;
+  version: string;
+  instances: number;
+  maxInstances: number;
+  width: number;
+  height: number;
+  cssWidth: number;
+  cssHeight: number;
+  hdr: boolean;
+  passes: number;
+}
+
 export interface PostOptions {
   time: number;
   flash?: number;
@@ -176,6 +190,9 @@ export class CubeRenderer {
   private vaoInst: WebGLVertexArrayObject;
 
   private hdr = false;
+  private gpuVendor = "unknown";
+  private gpuRenderer = "unknown";
+  private glVersion = "";
   private w = 1;
   private h = 1;
   private cssW = 1;
@@ -194,6 +211,18 @@ export class CubeRenderer {
     });
     if (!gl) throw new Error("WebGL2 is required to run HELLCUBE.");
     this.gl = gl;
+    try {
+      this.glVersion = String(gl.getParameter(gl.VERSION) ?? "");
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      if (dbg) {
+        this.gpuVendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) ?? "unknown");
+        this.gpuRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "unknown");
+      } else {
+        this.gpuRenderer = String(gl.getParameter(gl.RENDERER) ?? "unknown");
+      }
+    } catch {
+      // Renderer info is optional (some browsers hide it).
+    }
 
     this.sceneProg = this.createProgram(SCENE_VS, SCENE_FS, "scene");
     this.brightProg = this.createProgram(FS_TRI_VS, BRIGHT_FS, "bright");
@@ -388,6 +417,51 @@ export class CubeRenderer {
 
   get instanceCount(): number {
     return this.count;
+  }
+
+  info(): RendererInfo {
+    return {
+      gpu: this.gpuRenderer,
+      vendor: this.gpuVendor,
+      version: this.glVersion,
+      instances: this.count,
+      maxInstances: MAX_INSTANCES,
+      width: this.w,
+      height: this.h,
+      cssWidth: this.cssW,
+      cssHeight: this.cssH,
+      hdr: this.hdr,
+      passes: 5,
+    };
+  }
+
+  /**
+   * Runs fn against this renderer and returns a copy of the instances it produced.
+   * Used to cache static geometry (floor, walls, obstacles) once per room.
+   * Must be called while the current frame buffer is empty (right after begin()).
+   */
+  capture(fn: (r: CubeRenderer) => void): Float32Array {
+    const savedCount = this.count;
+    const savedOverflow = this.overflow;
+    this.count = 0;
+    this.overflow = 0;
+    fn(this);
+    const out = this.instData.slice(0, this.count * FLOATS_PER_INSTANCE);
+    this.count = savedCount;
+    this.overflow = savedOverflow;
+    return out;
+  }
+
+  /** Appends previously captured instance data (see capture()). */
+  appendRaw(data: Float32Array): void {
+    const n = Math.floor(data.length / FLOATS_PER_INSTANCE);
+    if (n <= 0) return;
+    if (this.count + n > MAX_INSTANCES) {
+      this.overflow += n;
+      return;
+    }
+    this.instData.set(data, this.count * FLOATS_PER_INSTANCE);
+    this.count += n;
   }
 
   /** Adds one cuboid centered at (x, y, z). Color is a 0..1 RGB tuple. */

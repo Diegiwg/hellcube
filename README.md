@@ -13,14 +13,28 @@ Everything you see is assembled from cubes at runtime (WebGL2) and every sound i
 - **Two modes**
   - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, spend attribute points in The Block, unlock later circles, and raise **Torment** after every victory for extra difficulty.
   - **Roguelike Run** — pick a Heel, start at level 1, no meta progression, clear all three circles or lose everything.
-- **6 playable Heels** with unique passives, starting weapons, palettes and difficulty ratings: The Heel, The Butcher, The Knife, The Preacher, The Sack, The Gravedigger.
+- **6 playable Heels**, each with a passive, a palette and a **unique signature weapon** that defines how they build:
+
+| Heel | Passive | Signature weapon & perk |
+|---|---|---|
+| **The Heel** | Second Wind: survive one killing blow per run (25% HP) | **Hell Nail** — *Showstopper*: every 6th shot deals ×2.6 damage, pierces +2 and is a guaranteed crit |
+| **The Butcher** | Bloodthirst: heal 2 HP per kill, +10% max HP, −6% speed | **Meat Grinder** — *Execute*: 7 pellets, ×1.8 damage to enemies below 35% HP |
+| **The Knife** | Paper Cut: −35% dash cooldown, +15% speed, +10% fire rate, −15% max HP | **Barber's Whisk** — *Afterimage*: for 0.85s after a dash every shot is a guaranteed crit with +35% projectile speed |
+| **The Preacher** | Wrath: +10% crit chance, +50% crit damage | **Sermon** — *Hexed*: homing triple shot marks enemies for 2.5s, they take +22% damage from every source |
+| **The Sack** | Meat Shield: +30% max HP, +8% armor, −12% speed | **Dead Weight** — *Dead Weight*: heavy piercing slug that staggers non-boss enemies for 0.55s |
+| **The Gravedigger** | Bone Collector: +50% Ash, +2.5 pickup radius, +10% fire rate, −10% damage | **Bone Picker** — *Greedy*: +1% damage per 20 Ash carried (max +60%), kills drop +1 extra Ash cube |
+
+- **Loot builds around your Heel** — weapons that drop as rewards, in markets or from the hub merchant are always **your Heel's own signature weapon** at a higher item level and rarity with random affixes, while armor, trinkets and consumables add generic and build-defining stats on top. There is no reason to swap to another character's gun: your kit *is* the build.
 - **12 traits** with real trade-offs (Glass Cannon, Leech, Berserker, Sadist, Ascetic, …).
 - **3 acts** with distinct palettes, backdrops and bosses: **The Bone Yard** (The Butcher), **The Gilded Maw** (The Glutton), **The Throne of Cubes** (The Crowned).
 - **Dynamic arenas** — every room rolls a layout (Open Pit, Colonnade, The Gate, The Cage, Long Lanes, Pyre Ring, The Throne) and battle/elite rooms can roll a **room modifier** (Blood Frenzy, Ember Rain, Swarm, Glass Bodies, Blood Tax).
 - **Enemies & bosses** — Pit Grunt, Bile Spitter, Meat Brute, Hex Wisp, elite modifiers (Frenzied, Armored, Volatile, Giant) and three multi-phase bullet-hell bosses with adds, spirals, gap rings, aimed fans, charges and wall slams.
-- **Loot** — 5 weapon archetypes (Nailgun, Scattergun, Repeater, Hand Cannon, Hex Orb), 4 armors, 6 trinkets, 2 consumables, 5 rarities (Common → Cursed), item levels, random affixes, procedural names, selling, markets, treasure caches and bonfires (heal or permanently temper your weapon).
+- **Smart(er) enemies** — grid flow-field pathfinding around walls and pillars, line-of-sight checks (shooting and auto-aim never work through walls), and a **squad command system**: bosses, brutes and elites command lower-ranked enemies with orders like RUSH, FLANK, HOLD, CIRCLE, SPREAD and REGROUP (visible as a diamond over the commander and coloured pips over squad members).
+- **Performance-minded** — object pools for bullets, shots, particles, floating texts, pickups and enemies; static room geometry loaded from baked binary files; single reusable model transform context; preallocated navigation grid; HUD updated in place. Includes a toggleable **Performance Overlay**.
+- **Build-time cube asset pipeline** — during `bun run build` the static arena shells (21 files, one per act × layout, ~26k cubes) and the item icon voxel models (23 models, 161 boxes) are generated and saved as compact binaries in `dist/assets/` (`*.hcshell`, `icons.hcvx`, `manifest.json`). The browser loads them at boot and feeds the cube instances straight to the GPU; if the pack is missing the game falls back to runtime generation. Formats & tooling: [`docs/ASSET_FORMAT.md`](docs/ASSET_FORMAT.md).
+- **Loot** — 6 signature Heel weapons (plus legacy bases usable via dev tools), 4 armors, 6 trinkets, 2 consumables, 5 rarities (Common → Cursed), item levels, random affixes, procedural names, selling, markets, treasure caches and bonfires (heal or permanently temper your weapon).
 - **Branching act maps** — 8 depths per act with battles, elites, markets, bonfires, caches and the Warden; three lanes of choices generated per run.
-- **Game feel** — hit-stop, screen shake (toggleable), knockback, critical hits, floating damage numbers, blood decals, gibs, dash afterimages, bloom, procedural SFX and a dark pulsing synth soundtrack.
+- **Game feel** — hit-stop, screen shake (toggleable), knockback, critical hits, floating damage numbers, blood decals, gibs, dash afterimages, HDR bloom, procedural SFX and a dark pulsing synth soundtrack.
 - **Input** — keyboard + mouse and gamepad (standard mapping), with full UI navigation on both, plus **Auto Shoot** and **Aim Assist** options that can be disabled for fully manual aim + fire.
 - **In-game dev console** — freeze, frame stepping, timescale, god mode, spawning, item generation, jumping into rooms and more (see below).
 - **Persistence** — campaign and settings are saved in `localStorage`.
@@ -39,7 +53,8 @@ bun run dev        # dev server with rebuild + live reload (default http://local
 Other scripts:
 
 ```bash
-bun run build      # production build into dist/ (static site, relative paths)
+bun run build      # production build into dist/ (bundle + static files + baked binary assets)
+bun run assets     # regenerate dist/assets only and print the cube/byte table
 bun run preview    # serve dist/ locally (default http://localhost:4173)
 bun run typecheck  # tsc --noEmit
 bun run test       # build + headless-Chrome smoke test (needs python3 + playwright + chrome)
@@ -109,13 +124,68 @@ Press `F2` or `` ` `` anywhere (except while typing in another field). Type `hel
 | `give <weapon\|armor\|trinket\|random\|baseId> [rarity] [ilvl]` | Generate an item into your bag (e.g. `give hexorb epic 10`) |
 | `consume <blood\|hellfire> [n]` | Add consumables |
 | `room <battle\|elite\|boss> [act] [depth]` | Jump straight into an arena |
+| `kit <heel> [act] [depth]` | Restart a roguelike arena as a specific Heel (`heel`, `butcher`, `knife`, `preacher`, `sack`, `gravedigger`) |
 | `node <battle\|elite\|boss\|treasure\|shop\|rest> [depth] [act]` | Jump straight to a room screen |
 | `goto <title\|hub\|map\|roguelike\|create>` | Navigate screens |
 | `nextact` · `win` · `die` | Skip to the next act / force victory / force death |
 | `tp <x> <z>` | Teleport the player |
+| `perf [on\|off\|toggle\|reset]` | Toggle the performance overlay / print a perf snapshot / reset its window |
+| `assets` | Show the baked binary asset pack status (shells, icon models, current shell source) |
 | `state` | Print current state |
 
-Item base ids: `nailgun`, `scattergun`, `repeater`, `handcannon`, `hexorb`, `plate`, `leather`, `harness`, `rags`, `sigil`, `fang`, `coin`, `heart`, `feather`, `die`. Rarities: `common`, `uncommon`, `rare`, `epic`, `cursed`.
+Signature weapon ids: `hellnail`, `meatgrinder`, `whisk`, `sermon`, `deadweight`, `bonepicker`. Legacy weapon ids: `nailgun`, `scattergun`, `repeater`, `handcannon`, `hexorb`. Gear ids: `plate`, `leather`, `harness`, `rags`, `sigil`, `fang`, `coin`, `heart`, `feather`, `die`. Rarities: `common`, `uncommon`, `rare`, `epic`, `cursed`.
+
+---
+
+## Performance & rendering (GPU vs CPU)
+
+HELLCUBE renders with **WebGL2 on the GPU**; the CPU runs the simulation and packs cubes into one instanced buffer per frame.
+
+**GPU side (one draw call for the whole world):**
+- A unit cube (36 vertices) is drawn with `drawArraysInstanced`. Each instance carries position, size, yaw, colour and an emissive flag.
+- Scene pass → RGBA16F HDR target when `EXT_color_buffer_float` is available (RGBA8 fallback) → bright-pass at half resolution → 2× separable Gaussian blur ping-pong → composite pass with ACES filmic tonemap, saturation, vignette, damage flash and film grain.
+- Lighting is a cheap directional + hemisphere model with distance haze; emissive cubes feed the bloom. All cubes — floor, walls, torches, characters, enemies, bullets, gore, portal, backdrop — share this single pipeline.
+
+**CPU side (measured by the overlay):**
+- `simulation` — arena update: player, enemy AI, flow field, squads, bullets, particles, collisions.
+- `cube building` — turning the frame into cube instances. Static room geometry (floor, walls, obstacles, backdrop bodies) is captured **once per room** into a `Float32Array` and appended raw every frame; only animated flames, ambient embers, entities, VFX and decals are emitted per frame.
+- `GL submit` — the JavaScript cost of issuing the 5 GPU passes (the GPU work itself happens asynchronously).
+- `HUD / UI` — DOM HUD text/bars, floating numbers, overlays, focus handling.
+
+**Allocation discipline (arena-style):**
+- Object pools with free lists: enemy shots, enemy bullets, pickups, particles, floating texts, non-boss enemies.
+- Particles and floating texts use ring overwrite at capacity instead of shifting arrays.
+- Arrays are compacted in place (no `filter()` per frame).
+- One shared `ModelCtx` for all entity models; no per-entity allocations while drawing.
+- `NavGrid` preallocates its blocked/dist/direction arrays and a binary heap; rebuilding allocates nothing.
+- The renderer preallocates a single `Float32Array` instance buffer (26 000 cubes) and one GPU buffer per target.
+
+**Performance Overlay** (Options → Gameplay → *Performance Overlay*, or `perf on` in the dev console):
+- FPS now/average, **1% low** and **0.1% low** (mean of the slowest 1% / 0.1% frames in the rolling window), worst/best frame, jank % (frames > 33 ms) and a frame-time graph with 16.7 ms / 33.4 ms guide lines.
+- CPU total (ms and % of frame) with the breakdown above, plus the GPU renderer string, draw resolution/HDR/passes, cube count and scene entity counts.
+- A **bottleneck verdict**: if CPU work is ≥ 65% of the frame time it names the heaviest CPU segment; if frames are slow while CPU is light it reports GPU/vsync-bound (in headless tests the GPU string is *SwiftShader*, a software rasterizer, which is why the overlay reports low FPS there while CPU stays around 1–3 ms).
+
+The dev console `perf` command prints the same snapshot as text (useful for automated tests and bug reports).
+
+---
+
+## Enemy AI, navigation & squads
+
+- **Line of sight:** segments vs obstacle AABBs (`segmentBlocked`). Auto-target and aim assist skip enemies behind walls; spitters and wisps only fire with line of sight; homing shots ignore hidden targets.
+- **Flow-field pathfinding:** a 0.5-unit grid (49×29) is rebuilt with Dijkstra only when the player moves to a different cell. Every enemy reads `nav.dirAt(x, z)` when its straight path is blocked, so grunts, brutes, spitters and wisps walk around pillars and walls instead of grinding against them. Corner cutting is forbidden and obstacles are inflated by the enemy radius.
+- **Charging** brutes and bosses slam into obstacles and get stunned/damaged-state feedback instead of passing through them.
+- **Squad command hierarchy:** ranks — grunt 1, spitter/wisp 2, brute 3, elite +2, boss 9. Any living unit with rank ≥ 3 is a commander; lower-ranked units within 12 units are assigned to the nearest commander.
+
+| Order | Issued by | Effect |
+|---|---|---|
+| `RUSH!` | boss (phase 3), brute, elite grunt | Squad charges faster in a straight line (flow field around walls). |
+| `FLANK!` | boss (phase 2), brute, elite grunt | Grunts swing wide to points beside the player relative to the commander's approach line. |
+| `HOLD!` | boss (phase 2), spitter commander | Spitters keep 5–8 units away, strafe, and volley-fire in sync. |
+| `CIRCLE!` | wisp commander | Wisps orbit at a wider radius in a shared direction. |
+| `SPREAD!` | boss (phase 1 / 3) | Adds surround the player from every side. |
+| `REGROUP!` | derived for grunts under HOLD | Grunts pull back to the commander. |
+
+Commanders show a floating diamond in the order colour (gold when idle), squad members show a small coloured pip, and orders are announced as floating text over the commander. Orders adapt per unit type (spitters never flank, wisps always circle, grunts regroup).
 
 ---
 
@@ -125,13 +195,16 @@ Item base ids: `nailgun`, `scattergun`, `repeater`, `handcannon`, `hexorb`, `pla
 hellcube/
 ├─ index.html                 static shell
 ├─ public/                    favicon + self-hosted fonts (Bungee, Rubik)
-├─ scripts/                   build.ts, dev.ts (live reload), serve.ts
+├─ scripts/                   build.ts, dev.ts (live reload), serve.ts, gen-assets.ts (binary asset baker)
 ├─ src/
 │  ├─ main.ts                 boot + WebGL2 error fallback
 │  ├─ app.ts                  state machine, input routing, focus/navigation, dev commands, screens orchestration
 │  ├─ style.css               full UI + HUD styling
 │  ├─ engine/
-│  │  ├─ renderer.ts          WebGL2 instanced cube renderer, HDR scene target, bloom, ACES tonemap
+│  │  ├─ renderer.ts          WebGL2 instanced cube renderer, HDR scene target, bloom, ACES tonemap, capture/appendRaw
+│  │  ├─ assets.ts            runtime AssetLibrary (loads baked shells + icon pack, graceful fallback)
+│  │  ├─ cubesink.ts          CubeSink interface (renderer or build-time recorder)
+│  │  ├─ perf.ts              PerfMeter: frame-time ring buffer, 1%/0.1% lows, CPU segment EMAs
 │  │  ├─ input.ts             keyboard, mouse, gamepad (polling, edges, nav repeat, rumble)
 │  │  ├─ audio.ts             procedural SFX + scheduled synth soundtrack
 │  │  ├─ math.ts / rng.ts / color.ts
@@ -144,26 +217,34 @@ hellcube/
 │  │  ├─ campaign.ts          campaign save/load, settings
 │  │  ├─ run.ts               run state, inventory ops, rewards, shops, campaign sync
 │  │  ├─ map.ts               branching act map generator
-│  │  ├─ layout.ts            arena layouts, obstacle collision
-│  │  ├─ arena.ts             combat simulation (player, enemies, bosses, bullets, hazards, particles)
-│  │  ├─ models.ts            all cube models, arena shell, VFX drawing
+│  │  ├─ layout.ts            arena layouts, obstacles, collision, line-of-sight segments, shell seeds
+│  │  ├─ nav.ts               NavGrid flow field (Dijkstra, preallocated) + line-of-sight helper
+│  │  ├─ orders.ts            squad order definitions (RUSH, FLANK, HOLD, CIRCLE, SPREAD, REGROUP)
+│  │  ├─ shell.ts             HCSH v1 shell encoder/decoder + CubeRecorder + buildShellInstances
+│  │  ├─ arena.ts             combat simulation (player, enemies, squads, bosses, bullets, hazards, pools)
+│  │  ├─ models.ts            all cube models, static arena shell, dynamic dressing, VFX drawing
+│  ├─ gamedata/
+│  │  └─ icon-models.ts       voxel box models for item icons (build-time source for icons.hcvx)
 │  ├─ ui/
 │  │  ├─ screens.ts           HTML templates for every screen/overlay
 │  │  ├─ hud.ts               combat HUD + floating numbers + enemy bars
-│  │  ├─ icons.ts             isometric voxel icons drawn on 2D canvas
+│  │  ├─ icons.ts             isometric voxel icon painter + HCVX decoder/loader
+│  │  ├─ perf.ts              Performance Overlay (FPS, lows, graph, CPU breakdown, GPU info)
 │  │  ├─ dev.ts               dev console overlay
 ├─ tests/smoke.py             headless-Chrome end-to-end smoke test (fake gamepad included)
 └─ docs/
    ├─ ART_PROMPTS.md          one-prompt-per-image AI art direction pack (characters, enemies, bosses, items, arenas, VFX)
-   └─ UI_UX.md                UI/UX rules, player flows and UI mockup prompts
+   ├─ UI_UX.md                UI/UX rules, player flows and UI mockup prompts
+   ├─ ASSET_FORMAT.md         build-time cube asset pipeline + binary format specs (HCSH, HCVX, manifest)
+   └─ reference/              approved AI reference art (15 images + contact sheet + index README)
 ```
 
 ---
 
 ## Art & audio pipeline
 
-- **In-game art:** every character, enemy, boss, weapon, item, pickup, portal, torch, tile, wall, blood decal and UI icon is drawn from cubes (`src/game/models.ts` for 3D, `src/ui/icons.ts` for 2D isometric icons). No textures are loaded.
-- **Reference art:** `docs/ART_PROMPTS.md` contains a coherent prompt pack (one prompt = one image) to generate mood boards and key art with an image AI. It also explains the trade-offs of switching to raster spritesheets.
+- **In-game art:** every character, enemy, boss, weapon, item, pickup, portal, torch, tile, wall, blood decal and UI icon is drawn from cubes (`src/game/models.ts` for 3D, `src/ui/icons.ts` for 2D isometric icons). No textures are loaded. Static arena shells and icon voxel models are baked to binary at build time (`docs/ASSET_FORMAT.md`); animated entity rigs, VFX and arena dressing stay runtime-generated.
+- **Reference art:** `docs/ART_PROMPTS.md` contains a coherent prompt pack (one prompt = one image) to generate mood boards and key art with an image AI. It also explains the trade-offs of switching to raster spritesheets. Approved generations live in `docs/reference/` (key art, arenas, the six Heels, plus `_contact-sheet.jpg` and an index README) — currently 15 images covering KEY-01…03, ARENA-01…06 and CHAR-01…06; enemies, bosses, items, VFX and UI mockups are next.
 - **UI/UX:** `docs/UI_UX.md` documents the interface rules (no flashing, fixed-size modals, focus and navigation, gamepad tab switching), the player flows and UI mockup prompts.
 - **Audio:** `src/engine/audio.ts` synthesizes all SFX and a looping dark synth groove with WebAudio. Volume and mute live in Options.
 

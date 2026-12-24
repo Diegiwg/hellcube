@@ -25,13 +25,28 @@ import {
 import { WEAPON_BASES } from "./data/items";
 import { computeStats, xpToNext } from "./stats";
 import { RunState } from "./run";
-import { LayoutId, Obstacle, chooseLayout, layoutObstacles, pointBlocked, resolveObstacles } from "./layout";
+import { ARENA_X, ARENA_Z, LayoutId, Obstacle, chooseLayout, layoutObstacles, pointBlocked, resolveObstacles, segmentBlocked, shellSeed } from "./layout";
+import { assets } from "../engine/assets";
+import { NavGrid } from "./nav";
+import { ORDERS, OrderType } from "./orders";
 import * as models from "./models";
 
-// Playable half-extents of the arena floor.
-export const ARENA_X = 12.05;
-export const ARENA_Z = 7.05;
+export { ARENA_X, ARENA_Z };
 export const PLAYER_HIT_R = 0.2;
+
+/** Moves dead entries into a free list, compacting the active array in place (no allocations). */
+function compactDead<T extends { dead: boolean }>(arr: T[], free: T[]): void {
+  let w = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const o = arr[i];
+    if (o.dead) free.push(o);
+    else {
+      if (w !== i) arr[w] = o;
+      w++;
+    }
+  }
+  arr.length = w;
+}
 
 const FALLBACK_WEAPON: WeaponSpec = { ...WEAPON_BASES.nailgun.spec, archetype: "nailgun" };
 
@@ -88,6 +103,21 @@ export interface Enemy {
   heartChance: number;
   bulletColor: RGB;
   sizeMul: number;
+  /** Seconds remaining under the Preacher's Hex (+22% damage taken). */
+  hexT: number;
+  /** Seconds remaining staggered by Dead Weight (no AI while > 0). */
+  stunT: number;
+  /** Command rank: grunt 1, spitter/wisp 2, brute 3, elite +2, boss 9. Rank >= 3 can command a squad. */
+  rank: number;
+  commanderId: number | null;
+  order: OrderType;
+  orderAngle: number;
+  orderT: number;
+  orderCd: number;
+  flankSide: number;
+  /** Last known position of this enemy's commander (updated by updateSquads). */
+  leaderX: number;
+  leaderZ: number;
 }
 
 export interface PlayerState {
@@ -115,6 +145,10 @@ export interface PlayerState {
   weaponKick: number;
   firing: boolean;
   trailT: number;
+  /** Shots fired since the room started (drives the Hell Nail's Showstopper). */
+  shotCounter: number;
+  /** Seconds left of the Barber's Whisk's post-dash crit window. */
+  dashBuffT: number;
 }
 
 export interface Shot {
@@ -133,6 +167,14 @@ export interface Shot {
   size: number;
   color: RGB;
   heavy: boolean;
+  /** Meat Grinder: ×1.8 damage to enemies below 35% HP. */
+  execute: boolean;
+  /** Sermon: applies Hex (+22% damage taken) on hit. */
+  hex: boolean;
+  /** Dead Weight: staggers non-boss enemies. */
+  stun: boolean;
+  /** Bone Picker: kills drop an extra Ash cube. */
+  bonusAsh: boolean;
   hitIds: number[];
   dead: boolean;
   trailT: number;
@@ -286,12 +328,28 @@ export class Arena {
   autoShoot = true;
   aimAssist = true;
 
+  /** Grid flow field toward the player (rebuilt when the player changes cell). */
+  readonly nav = new NavGrid();
+  /** Static geometry (floor, walls, obstacles): loaded from the baked binary pack or captured at runtime. */
+  private shellData: Float32Array | null = null;
+  /** Where the static shell came from ("binary" = build-time asset pack, "runtime" = fallback capture). */
+  shellSource: "binary" | "runtime" | null = null;
+
   private introT = 0.8;
   private intermissionT = 0;
   private waveIndex = -1;
   private decalIdx = 0;
   private gibIdx = 0;
   private nextEnemyId = 1;
+  // Object pools: reused entries avoid per-frame garbage collection while fighting.
+  private shotPool: Shot[] = [];
+  private bulletPool: EBullet[] = [];
+  private pickupPool: Pickup[] = [];
+  private particlePool: Particle[] = [];
+  private textPool: TextFloat[] = [];
+  private enemyPool: Enemy[] = [];
+  private particleRing = 0;
+  private textRing = 0;
   private deathT = 0;
   private deathNotified = false;
   private hazardTimer = 1.4;
@@ -307,7 +365,9 @@ export class Arena {
     this.charDef = getCharacter(run.characterId);
     this.rng = new Rng(hashSeed(run.seed, run.act, this.depth, run.stats.rooms + 1));
     this.layout = chooseLayout(this.rng, run.act, this.depth, this.nodeType);
-    this.obstacles = layoutObstacles(this.layout, this.rng.int(1, 9999));
+    // Deterministic seed so the arena matches the shell baked at build time (see scripts/gen-assets.ts).
+    this.obstacles = layoutObstacles(this.layout, shellSeed(this.act.id, this.layout));
+    this.nav.setObstacles(this.obstacles);
     this.modifiers = run.roomModifier ? [run.roomModifier] : [];
     this.bossEncounter = this.nodeType === "boss";
     this.waves = this.bossEncounter ? [] : generateWaves(this.rng, run.act, this.depth, this.nodeType, this.modifiers);
@@ -345,6 +405,8 @@ export class Arena {
       weaponKick: 0,
       firing: false,
       trailT: 0,
+      shotCounter: 0,
+      dashBuffT: 0,
     };
     if (this.layout === "throne") this.player.z = 4.2;
     this.introT = this.bossEncounter ? 1.7 : 0.75;
@@ -454,12 +516,25 @@ export class Arena {
     }
 
     if (this.phase === "fighting") {
+      this.nav.update(this.player.x, this.player.z);
+      this.updateSquads(dt);
       this.updateEnemies(dt);
       this.updateHazards(dt);
       this.updateShots(dt);
       this.updateBullets(dt, 1);
       this.updatePickups(dt, false);
-      this.enemies = this.enemies.filter((e) => !e.dead);
+      // In-place compaction; dead non-boss enemies are recycled into the pool.
+      let w = 0;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const en = this.enemies[i];
+        if (en.dead) {
+          if (!en.isBoss) this.enemyPool.push(en);
+        } else {
+          if (w !== i) this.enemies[w] = en;
+          w++;
+        }
+      }
+      this.enemies.length = w;
 
       if (this.bossEncounter) {
         if (this.bossRef && this.bossRef.dead) {
@@ -609,6 +684,7 @@ export class Arena {
       p.dashCdMax = s.dashCd;
       p.iframes = Math.max(p.iframes, 0.34);
       p.trailT = 0;
+      p.dashBuffT = 0.85;
       this.hooks.sfx("dash");
       this.hooks.rumble(0, 0.25, 60);
       this.spawnDust(p.x, p.z, 5, 0x9a8f88);
@@ -624,6 +700,7 @@ export class Arena {
     // Timers
     if (p.dashCd > 0) p.dashCd -= dt;
     if (p.iframes > 0) p.iframes -= dt;
+    if (p.dashBuffT > 0) p.dashBuffT -= dt;
     if (p.hurtFlash > 0) p.hurtFlash = Math.max(0, p.hurtFlash - dt * 4);
     if (p.weaponKick > 0) p.weaponKick = Math.max(0, p.weaponKick - dt * 9);
 
@@ -644,12 +721,19 @@ export class Arena {
     const p = this.player;
     const s = this.stats;
     const w = this.weaponSpec();
+    const special = w.special;
     const n = Math.max(1, w.count + s.extraProjectiles);
     const fan = w.count > 1 ? w.spread : Math.max(w.spread, 0.135 * (n - 1));
     const baseYaw = p.aimYaw;
     const muzzle = 0.58;
     const px = p.x + Math.sin(baseYaw) * muzzle;
     const pz = p.z + Math.cos(baseYaw) * muzzle;
+
+    // Signature weapon mechanics.
+    p.shotCounter++;
+    const showstopper = special === "showstopper" && p.shotCounter % 6 === 0;
+    const dashCrit = special === "dash_crit" && p.dashBuffT > 0;
+    const ashBonus = special === "ash_power" ? Math.min(0.6, (this.run.ash / 20) * 0.01) : 0;
 
     for (let i = 0; i < n; i++) {
       if (this.shots.length >= MAX_SHOTS) break;
@@ -658,39 +742,80 @@ export class Arena {
       else off = (i / (n - 1) - 0.5) * fan;
       off += this.rng.range(-1, 1) * 0.012;
       const yaw = baseYaw + off;
-      const crit = this.rng.chance(s.critChance);
-      const speed = w.speed * s.bulletSpeedMult * this.rng.range(0.96, 1.04);
-      this.shots.push({
-        x: px,
-        z: pz,
-        vx: Math.sin(yaw) * speed,
-        vz: Math.cos(yaw) * speed,
-        r: w.size * 0.72,
-        dmg: w.damage * s.damageMult * (crit ? s.critMult : 1),
-        pierce: w.pierce + s.extraPierce,
-        crit,
-        life: w.life,
+      const crit = showstopper || dashCrit || this.rng.chance(s.critChance);
+      let dmg = w.damage * s.damageMult;
+      if (showstopper) dmg *= 2.6;
+      if (ashBonus > 0) dmg *= 1 + ashBonus;
+      if (crit) dmg *= s.critMult;
+      const speed = w.speed * s.bulletSpeedMult * (dashCrit ? 1.35 : 1) * this.rng.range(0.96, 1.04);
+      const shot = this.shotPool.pop() ?? {
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+        r: 0,
+        dmg: 0,
+        pierce: 0,
+        crit: false,
+        life: 0,
         age: 0,
-        homing: w.homing,
-        knockback: w.knockback,
-        size: w.size * (crit ? 1.3 : 1),
-        color: crit ? rgb(0xfff0b0) : w.color,
-        heavy: w.heavy,
+        homing: 0,
+        knockback: 0,
+        size: 0,
+        color: w.color,
+        heavy: false,
+        execute: false,
+        hex: false,
+        stun: false,
+        bonusAsh: false,
         hitIds: [],
         dead: false,
         trailT: 0,
-      });
+      };
+      shot.x = px;
+      shot.z = pz;
+      shot.vx = Math.sin(yaw) * speed;
+      shot.vz = Math.cos(yaw) * speed;
+      shot.r = w.size * 0.72;
+      shot.dmg = dmg;
+      shot.pierce = w.pierce + s.extraPierce + (showstopper ? 2 : 0);
+      shot.crit = crit;
+      shot.life = w.life;
+      shot.age = 0;
+      shot.homing = w.homing;
+      shot.knockback = w.knockback * (special === "heavy_stun" ? 1.3 : 1);
+      shot.size = w.size * (crit ? 1.3 : 1) * (showstopper ? 1.45 : 1);
+      shot.color = crit ? rgb(0xfff0b0) : w.color;
+      shot.heavy = w.heavy;
+      shot.execute = special === "execute";
+      shot.hex = special === "hex_mark";
+      shot.stun = special === "heavy_stun";
+      shot.bonusAsh = special === "ash_power";
+      shot.hitIds.length = 0;
+      shot.dead = false;
+      shot.trailT = 0;
+      this.shots.push(shot);
     }
 
     p.weaponKick = 1;
-    this.shake = Math.min(0.3, this.shake + (w.heavy ? 0.14 : 0.025));
+    this.shake = Math.min(0.3, this.shake + (w.heavy ? 0.14 : showstopper ? 0.08 : 0.025));
     const pitch =
-      w.archetype === "repeater" ? 1.35 : w.archetype === "scattergun" ? 0.8 : w.archetype === "hexorb" ? 1.15 : w.archetype === "handcannon" ? 0.7 : 1;
-    this.hooks.sfx(w.heavy ? "shootHeavy" : "shoot", { pitch });
+      w.archetype === "repeater" || w.archetype === "whisk"
+        ? 1.35
+        : w.archetype === "scattergun" || w.archetype === "meatgrinder"
+          ? 0.8
+          : w.archetype === "hexorb" || w.archetype === "sermon"
+            ? 1.15
+            : w.archetype === "handcannon" || w.archetype === "deadweight"
+              ? 0.7
+              : 1;
+    this.hooks.sfx(w.heavy ? "shootHeavy" : "shoot", { pitch: showstopper ? 0.8 : pitch });
+    if (showstopper || dashCrit) this.hooks.sfx("crit", { pitch: showstopper ? 0.7 : 1.2, vol: 0.55 });
     // Muzzle flash cubes
     const fx = Math.sin(baseYaw);
     const fz = Math.cos(baseYaw);
-    for (let i = 0; i < (w.heavy ? 5 : 2); i++) {
+    const flashCount = w.heavy ? 5 : showstopper ? 6 : 2;
+    for (let i = 0; i < flashCount; i++) {
       this.addParticle({
         x: px + fx * 0.12 + this.rng.signed() * 0.08,
         y: 0.8 + this.rng.signed() * 0.06,
@@ -711,16 +836,16 @@ export class Arena {
     }
   }
 
-  private nearestEnemy(x: number, z: number, maxDist: number): Enemy | null {
+  private nearestEnemy(x: number, z: number, maxDist: number, requireLos = true): Enemy | null {
     let best: Enemy | null = null;
     let bestD = maxDist * maxDist;
     for (const e of this.enemies) {
       if (e.dead || e.state === "spawning" || e.state === "dying") continue;
       const d = dist2(x, z, e.x, e.z);
-      if (d < bestD) {
-        bestD = d;
-        best = e;
-      }
+      if (d >= bestD) continue;
+      if (requireLos && segmentBlocked(x, z, e.x, e.z, this.obstacles, 0.05)) continue;
+      bestD = d;
+      best = e;
     }
     return best;
   }
@@ -736,6 +861,7 @@ export class Arena {
       const dz = e.z - z;
       const d = Math.hypot(dx, dz);
       if (d > maxDist || d < 0.01) continue;
+      if (segmentBlocked(x, z, e.x, e.z, this.obstacles, 0.05)) continue; // no aim assist through walls
       // Allow a little extra angular slack for big targets.
       const slack = Math.min(0.25, e.r / Math.max(1, d));
       const diff = Math.abs(wrapAngle(yawOf(dx, dz) - cur));
@@ -1008,53 +1134,65 @@ export class Arena {
       if (this.hasMod("frenzy")) speed *= 1.2;
     }
 
-    const e: Enemy = {
-      id: this.nextEnemyId++,
-      kind,
-      name,
-      x,
-      z,
-      vx: 0,
-      vz: 0,
-      r,
-      hp,
-      maxHp: hp,
-      dmg,
-      bulletDmg,
-      speed,
-      yaw: yawOf(this.player.x - x, this.player.z - z),
-      state: "spawning",
-      stateT: 0,
-      cd: this.rng.range(0.7, 1.7),
-      attackCd: 0,
-      hitFlash: 0,
-      spawnT: 0.82 + (opts.delay ?? 0),
-      dead: false,
-      elite,
-      mod,
-      isBoss: kind === "boss",
-      walkPhase: this.rng.range(0, 6),
-      anim: this.rng.range(0, 10),
-      phase: 1,
-      orbitDir: this.rng.chance(0.5) ? 1 : -1,
-      orbitAngle: this.rng.range(0, TAU),
-      orbitRadius: kind === "wisp" ? this.rng.range(4.6, 6.2) : 5.5,
-      chargeDx: 0,
-      chargeDz: 0,
-      chargeCount: 0,
-      pattern: null,
-      patternIndex: 0,
-      patternT: 0,
-      patternStep: 0,
-      patternSub: 0,
-      patternNext: 0,
-      xp,
-      ashMin,
-      ashMax,
-      heartChance,
-      bulletColor,
-      sizeMul,
-    };
+    // Reuse a pooled enemy object when possible (bosses always get a fresh one).
+    const e: Enemy = (kind !== "boss" ? this.enemyPool.pop() : undefined) ?? ({} as Enemy);
+    const rankBase = kind === "grunt" ? 1 : kind === "brute" ? 3 : kind === "boss" ? 9 : 2;
+    e.id = this.nextEnemyId++;
+    e.kind = kind;
+    e.name = name;
+    e.x = x;
+    e.z = z;
+    e.vx = 0;
+    e.vz = 0;
+    e.r = r;
+    e.hp = hp;
+    e.maxHp = hp;
+    e.dmg = dmg;
+    e.bulletDmg = bulletDmg;
+    e.speed = speed;
+    e.yaw = yawOf(this.player.x - x, this.player.z - z);
+    e.state = "spawning";
+    e.stateT = 0;
+    e.cd = this.rng.range(0.7, 1.7);
+    e.attackCd = 0;
+    e.hitFlash = 0;
+    e.spawnT = 0.82 + (opts.delay ?? 0);
+    e.dead = false;
+    e.elite = elite;
+    e.mod = mod;
+    e.isBoss = kind === "boss";
+    e.walkPhase = this.rng.range(0, 6);
+    e.anim = this.rng.range(0, 10);
+    e.phase = 1;
+    e.orbitDir = this.rng.chance(0.5) ? 1 : -1;
+    e.orbitAngle = this.rng.range(0, TAU);
+    e.orbitRadius = kind === "wisp" ? this.rng.range(4.6, 6.2) : 5.5;
+    e.chargeDx = 0;
+    e.chargeDz = 0;
+    e.chargeCount = 0;
+    e.pattern = null;
+    e.patternIndex = 0;
+    e.patternT = 0;
+    e.patternStep = 0;
+    e.patternSub = 0;
+    e.patternNext = 0;
+    e.xp = xp;
+    e.ashMin = ashMin;
+    e.ashMax = ashMax;
+    e.heartChance = heartChance;
+    e.bulletColor = bulletColor;
+    e.sizeMul = sizeMul;
+    e.hexT = 0;
+    e.stunT = 0;
+    e.rank = rankBase + (elite ? 2 : 0);
+    e.commanderId = null;
+    e.order = "none";
+    e.orderAngle = 0;
+    e.orderT = 0;
+    e.orderCd = this.rng.range(0.2, 0.9);
+    e.flankSide = this.rng.chance(0.5) ? 1 : -1;
+    e.leaderX = x;
+    e.leaderZ = z;
     this.enemies.push(e);
     return e;
   }
@@ -1070,13 +1208,122 @@ export class Arena {
       }
       x = clamp(x, -ARENA_X + 0.6, ARENA_X - 0.6);
       z = clamp(z, -ARENA_Z + 0.6, ARENA_Z - 0.6);
-      this.spawnEnemy(kind, x, z, { delay: 0.12 * i });
+      const add = this.spawnEnemy(kind, x, z, { delay: 0.12 * i });
+      add.commanderId = this.bossRef ? this.bossRef.id : null;
+      add.orderCd = 0.5 + 0.15 * i;
     });
   }
 
   // -------------------------------------------------------------------------
   // Enemy AI
   // -------------------------------------------------------------------------
+
+  /** Squads: rank >= 3 enemies (bosses, brutes, elites) command lower-ranked allies. */
+  private updateSquads(dt: number): void {
+    const p = this.player;
+    const commanders: Enemy[] = [];
+    for (const e of this.enemies) {
+      if (e.dead || e.state === "spawning" || e.state === "dying") continue;
+      if (e.rank >= 3) commanders.push(e);
+    }
+    if (commanders.length > 1) commanders.sort((a, b) => b.rank - a.rank);
+
+    // Assign every grunt / spitter / wisp to the nearest living commander (or none).
+    for (const e of this.enemies) {
+      if (e.dead || e.state === "spawning" || e.state === "dying") continue;
+      if (e.rank >= 3) {
+        e.commanderId = null;
+        continue;
+      }
+      let cmd: Enemy | null = null;
+      if (e.commanderId !== null) {
+        for (const c of commanders) {
+          if (c.id === e.commanderId) {
+            cmd = c;
+            break;
+          }
+        }
+      }
+      if (!cmd) {
+        let bestD = 12 * 12;
+        for (const c of commanders) {
+          const d = dist2(e.x, e.z, c.x, c.z);
+          if (d < bestD) {
+            bestD = d;
+            cmd = c;
+          }
+        }
+        e.commanderId = cmd ? cmd.id : null;
+        e.order = "none";
+      }
+      if (cmd) {
+        e.leaderX = cmd.x;
+        e.leaderZ = cmd.z;
+      }
+    }
+
+    // Commanders issue orders on a timer.
+    for (const c of commanders) {
+      c.orderCd -= dt;
+      if (c.orderCd > 0) continue;
+      c.orderCd = c.isBoss ? Math.max(1.6, 2.6 - 0.3 * c.phase) : 3.2 + this.rng.range(0, 0.8);
+      const pick = this.chooseOrder(c);
+      let issued = 0;
+      for (const m of this.enemies) {
+        if (m.commanderId !== c.id || m.dead || m.state === "spawning" || m.state === "dying") continue;
+        const prev = m.order;
+        const order = this.memberOrderFor(pick.type, m);
+        m.order = order;
+        m.orderAngle = pick.angle;
+        m.orderT = pick.duration + 0.8;
+        m.flankSide = m.id % 2 === 0 ? 1 : -1;
+        if (order === "hold" && m.kind === "spitter") m.cd = Math.min(m.cd, this.rng.range(0.4, 0.6));
+        if (order === "circle" && m.kind === "wisp") m.orbitDir = pick.dir;
+        if (prev !== order) issued++;
+      }
+      if (issued > 0) {
+        const info = ORDERS[pick.type];
+        this.pushText(c.x, c.r * 2.2 + (c.isBoss ? 2.6 : 1.7) * c.sizeMul, c.z, info.label, info.color, c.isBoss ? "lg" : "md");
+      }
+    }
+
+    // Orders expire if the commander stops renewing them.
+    for (const e of this.enemies) {
+      if (e.order !== "none") {
+        e.orderT -= dt;
+        if (e.orderT <= 0) e.order = "none";
+      }
+    }
+  }
+
+  /** Adapts a squad order to what a given unit can actually do (spitters hold, wisps circle, grunts regroup). */
+  private memberOrderFor(type: OrderType, m: Enemy): OrderType {
+    if (m.kind === "spitter") return type === "rush" || type === "flank" || type === "circle" ? "hold" : type;
+    if (m.kind === "wisp") return type === "flank" || type === "hold" ? "circle" : type;
+    if (m.kind === "grunt" && type === "hold") return "regroup";
+    return type;
+  }
+
+  private chooseOrder(c: Enemy): { type: OrderType; angle: number; duration: number; syncFire?: boolean; dir: number } {
+    if (c.isBoss) {
+      if (c.phase <= 1) return { type: "spread", angle: 0, duration: 3.6, dir: 1 };
+      if (c.phase === 2) {
+        return c.patternIndex % 2 === 0
+          ? { type: "hold", angle: 0, duration: 3.2, syncFire: true, dir: 1 }
+          : { type: "flank", angle: 0.95, duration: 3.6, dir: 1 };
+      }
+      return c.patternIndex % 2 === 0
+        ? { type: "rush", angle: 0, duration: 3.0, dir: 1 }
+        : { type: "spread", angle: 0, duration: 3.4, dir: 1 };
+    }
+    if (c.kind === "spitter") return { type: "hold", angle: 0, duration: 3.8, syncFire: true, dir: 1 };
+    if (c.kind === "wisp") return { type: "circle", angle: 0, duration: 3.8, dir: c.orbitDir };
+    if (c.kind === "brute") {
+      return this.rng.chance(0.6) ? { type: "rush", angle: 0, duration: 3.4, dir: 1 } : { type: "flank", angle: 1.05, duration: 3.6, dir: 1 };
+    }
+    // Elite grunt pack leader.
+    return this.rng.chance(0.5) ? { type: "flank", angle: 0.9, duration: 3.6, dir: 1 } : { type: "rush", angle: 0, duration: 3.0, dir: 1 };
+  }
 
   private updateEnemies(dt: number): void {
     const p = this.player;
@@ -1086,6 +1333,7 @@ export class Arena {
       if (e.dead) continue;
       e.anim += dt;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
+      if (e.hexT > 0) e.hexT = Math.max(0, e.hexT - dt);
 
       if (e.state === "spawning") {
         e.spawnT -= dt;
@@ -1117,6 +1365,18 @@ export class Arena {
       e.vx = damp(e.vx, 0, 7, dt);
       e.vz = damp(e.vz, 0, 7, dt);
 
+      // Staggered by Dead Weight: no AI this frame, only slide with the knockback.
+      if (e.stunT > 0) {
+        e.stunT -= dt;
+        const sx = e.x + e.vx * dt;
+        const sz = e.z + e.vz * dt;
+        const sres = resolveObstacles(sx, sz, e.r, this.obstacles);
+        e.x = clamp(sres.x, -ARENA_X, ARENA_X);
+        e.z = clamp(sres.z, -ARENA_Z, ARENA_Z);
+        this.checkContact(e);
+        continue;
+      }
+
       let mx = 0;
       let mz = 0;
       const dx = p.x - e.x;
@@ -1125,27 +1385,107 @@ export class Arena {
       const yawToPlayer = yawOf(dx, dz);
       const frenzy = e.mod === "frenzied" ? 1.3 : 1;
       const speedMul = frenzy * (this.hasMod("frenzy") ? 1.2 : 1);
+      // Navigation helpers (cheap: at most 4 obstacles).
+      const losBlocked = segmentBlocked(e.x, e.z, p.x, p.z, this.obstacles, 0.08);
+      const flow = this.nav.dirAt(e.x, e.z);
 
       if (e.kind === "grunt") {
         e.yaw = lerpAngle(e.yaw, yawToPlayer, 1 - Math.exp(-9 * dt));
+        let tx = dx / d;
+        let tz = dz / d;
+        let sp = e.speed * speedMul;
         const wob = Math.sin(e.anim * 2.3 + e.orbitAngle) * 0.42;
-        const sp = e.speed * speedMul;
-        mx = (dx / d - (dz / d) * wob) * sp;
-        mz = (dz / d + (dx / d) * wob) * sp;
+        let weave = wob * 0.42;
+        if (e.order === "flank" && p.alive) {
+          // Swing wide to a point beside the player, relative to the commander's approach line.
+          const baseYaw = yawOf(p.x - e.leaderX, p.z - e.leaderZ) + e.orderAngle * e.flankSide;
+          const fx = clamp(p.x + Math.sin(baseYaw) * 3.4, -ARENA_X + 0.6, ARENA_X - 0.6);
+          const fz = clamp(p.z + Math.cos(baseYaw) * 3.4, -ARENA_Z + 0.6, ARENA_Z - 0.6);
+          const fdx = fx - e.x;
+          const fdz = fz - e.z;
+          const fd = Math.hypot(fdx, fdz);
+          weave = 0;
+          if (fd > 0.9 && !segmentBlocked(e.x, e.z, fx, fz, this.obstacles, 0.05)) {
+            tx = fdx / fd;
+            tz = fdz / fd;
+            sp *= 1.18;
+          } else if (fd > 0.9 && flow) {
+            tx = flow.x;
+            tz = flow.z;
+            sp *= 1.12;
+          }
+        } else if (e.order === "rush") {
+          sp *= 1.22;
+          weave *= 0.25;
+          if (losBlocked && flow) {
+            tx = flow.x;
+            tz = flow.z;
+            weave = 0;
+          }
+        } else if (e.order === "regroup" && p.alive) {
+          const gx = e.leaderX - e.x;
+          const gz = e.leaderZ - e.z;
+          const gd = Math.hypot(gx, gz) || 1;
+          if (gd > 3.0) {
+            tx = gx / gd;
+            tz = gz / gd;
+            weave = 0;
+          } else if (losBlocked && flow) {
+            tx = flow.x;
+            tz = flow.z;
+            weave = 0;
+          }
+        } else if (losBlocked) {
+          weave = 0;
+          if (flow) {
+            tx = flow.x;
+            tz = flow.z;
+          }
+        }
+        mx = (tx - tz * weave) * sp;
+        mz = (tz + tx * weave) * sp;
         e.walkPhase += dt * sp * 2.3;
       } else if (e.kind === "spitter") {
         e.yaw = lerpAngle(e.yaw, yawToPlayer, 1 - Math.exp(-8 * dt));
         const sp = e.speed * speedMul;
-        const radial = d < 4.3 ? -1 : d > 7.6 ? 1 : 0;
-        const strafe = radial === 0 ? e.orbitDir : e.orbitDir * 0.35;
-        mx = ((dx / d) * radial - (dz / d) * strafe) * sp;
-        mz = ((dz / d) * radial + (dx / d) * strafe) * sp;
-        if (d > 10.5) {
-          mx = (dx / d) * sp;
-          mz = (dz / d) * sp;
+        let tx = 0;
+        let tz = 0;
+        const holding = e.order === "hold";
+        const minDist = holding ? 5.2 : 4.3;
+        const maxDist = holding ? 8.4 : 7.6;
+        if (e.order === "regroup" && dist2(e.x, e.z, e.leaderX, e.leaderZ) > 4.5 * 4.5) {
+          const gx = e.leaderX - e.x;
+          const gz = e.leaderZ - e.z;
+          const gd = Math.hypot(gx, gz) || 1;
+          if (losBlocked && flow) {
+            tx = flow.x;
+            tz = flow.z;
+          } else {
+            tx = gx / gd;
+            tz = gz / gd;
+          }
+        } else {
+          const radial = d < minDist ? -1 : d > maxDist ? 1 : 0;
+          const strafe = radial === 0 ? e.orbitDir : e.orbitDir * 0.35;
+          tx = (dx / d) * radial - (dz / d) * strafe;
+          tz = (dz / d) * radial + (dx / d) * strafe;
+          if (radial > 0 && losBlocked && flow) {
+            tx = flow.x;
+            tz = flow.z;
+          } else if (radial < 0 && segmentBlocked(e.x, e.z, e.x + tx * 1.6, e.z + tz * 1.6, this.obstacles, e.r * 0.8)) {
+            // Retreat is blocked: slide sideways instead of grinding into the wall.
+            tx = -(dz / d) * e.orbitDir;
+            tz = (dx / d) * e.orbitDir;
+          } else if (radial === 0 && segmentBlocked(e.x, e.z, e.x + tx * 1.2, e.z + tz * 1.2, this.obstacles, e.r * 0.8)) {
+            e.orbitDir *= -1;
+            tx = -tx;
+            tz = -tz;
+          }
         }
+        mx = tx * sp;
+        mz = tz * sp;
         e.cd -= dt * fireMulBase * (e.mod === "frenzied" ? 1.3 : 1);
-        if (e.cd <= 0 && d < 12.5 && p.alive) {
+        if (e.cd <= 0 && d < 12.5 && p.alive && !losBlocked) {
           e.cd = 1.8 + this.rng.range(-0.15, 0.2);
           const count = e.elite ? 5 : 3;
           this.fireFan(e.x, e.z, yawToPlayer, count, 0.24, 6.6, e.bulletDmg, e.bulletColor, 0.3);
@@ -1157,16 +1497,30 @@ export class Arena {
         const sp = e.speed * speedMul;
         if (e.state === "idle") {
           e.yaw = lerpAngle(e.yaw, yawToPlayer, 1 - Math.exp(-5 * dt));
-          mx = (dx / d) * sp;
-          mz = (dz / d) * sp;
+          let tx = dx / d;
+          let tz = dz / d;
+          const rushing = e.order === "rush";
+          if (e.order === "regroup" && dist2(e.x, e.z, e.leaderX, e.leaderZ) > 5 * 5) {
+            const gx = e.leaderX - e.x;
+            const gz = e.leaderZ - e.z;
+            const gd = Math.hypot(gx, gz) || 1;
+            tx = gx / gd;
+            tz = gz / gd;
+          } else if (losBlocked && flow) {
+            tx = flow.x;
+            tz = flow.z;
+          }
+          const boost = rushing ? 1.15 : 1;
+          mx = tx * sp * boost;
+          mz = tz * sp * boost;
           e.walkPhase += dt * sp * 2.2;
-          e.cd -= dt * fireMulBase;
-          if (e.cd <= 0 && d < 8.5 && d > 1.4 && p.alive) {
+          e.cd -= dt * fireMulBase * (rushing ? 1.15 : 1);
+          if (e.cd <= 0 && d < (rushing ? 9.5 : 8.5) && d > 1.4 && p.alive && !losBlocked) {
             e.state = "windup";
             e.stateT = 0.82;
             e.chargeDx = dx / d;
             e.chargeDz = dz / d;
-            e.cd = 3.7 + this.rng.range(-0.3, 0.3);
+            e.cd = (rushing ? 2.9 : 3.7) + this.rng.range(-0.3, 0.3);
             this.hooks.sfx("dash", { pitch: 0.45, vol: 0.7 });
           }
         } else if (e.state === "windup") {
@@ -1191,7 +1545,6 @@ export class Arena {
           mz = e.chargeDz * csp;
           e.walkPhase += dt * 22;
           if (this.rng.chance(dt * 26)) this.spawnDust(e.x - e.chargeDx * 0.5, e.z - e.chargeDz * 0.5, 1, 0x8a7f78);
-          // Wall slam?
           const nx = e.x + mx * dt;
           const nz = e.z + mz * dt;
           if (Math.abs(nx) > ARENA_X || Math.abs(nz) > ARENA_Z) {
@@ -1213,8 +1566,10 @@ export class Arena {
           if (e.stateT <= 0) e.state = "idle";
         }
       } else if (e.kind === "wisp") {
-        e.orbitAngle += e.orbitDir * 0.62 * dt;
-        const radius = e.orbitRadius + Math.sin(e.anim * 0.8 + e.orbitAngle) * 0.7;
+        const rush = e.order === "rush";
+        e.orbitAngle += e.orbitDir * (rush ? 0.9 : 0.62) * dt;
+        const baseRadius = rush ? 4.2 : e.order === "circle" ? 6.6 : e.orbitRadius;
+        const radius = baseRadius + Math.sin(e.anim * 0.8 + e.orbitAngle) * 0.7;
         const tx = clamp(p.x + Math.sin(e.orbitAngle) * radius, -ARENA_X + 0.5, ARENA_X - 0.5);
         const tz = clamp(p.z + Math.cos(e.orbitAngle) * radius, -ARENA_Z + 0.5, ARENA_Z - 0.5);
         const wx = tx - e.x;
@@ -1222,12 +1577,17 @@ export class Arena {
         const wd = Math.hypot(wx, wz);
         const sp = e.speed * speedMul;
         if (wd > 0.12) {
-          mx = (wx / wd) * Math.min(sp, wd * 3.2);
-          mz = (wz / wd) * Math.min(sp, wd * 3.2);
+          if (losBlocked && flow && wd > 1.2) {
+            mx = flow.x * sp;
+            mz = flow.z * sp;
+          } else {
+            mx = (wx / wd) * Math.min(sp, wd * 3.2);
+            mz = (wz / wd) * Math.min(sp, wd * 3.2);
+          }
         }
         e.yaw = lerpAngle(e.yaw, yawToPlayer, 1 - Math.exp(-8 * dt));
         e.cd -= dt * fireMulBase * (e.mod === "frenzied" ? 1.3 : 1);
-        if (e.cd <= 0 && d < 12.5 && p.alive) {
+        if (e.cd <= 0 && d < 12.5 && p.alive && !losBlocked) {
           e.cd = e.elite ? 1.35 : 1.6;
           const count = e.elite ? 9 : 6;
           const offset = e.anim * 0.7 + e.orbitAngle;
@@ -1239,7 +1599,6 @@ export class Arena {
         }
       } else if (e.kind === "boss") {
         this.updateBoss(e, dt, dx, dz, d, yawToPlayer);
-        // Boss moves itself inside updateBoss; skip generic displacement.
         this.separateAndMoveEnemy(e, 0, 0, dt);
         this.checkContact(e);
         continue;
@@ -1377,14 +1736,15 @@ export class Arena {
       const nx = e.x + e.chargeDx * csp * dt;
       const nz = e.z + e.chargeDz * csp * dt;
       const hitWall = Math.abs(nx) > ARENA_X || Math.abs(nz) > ARENA_Z;
+      const hitObstacle = !hitWall && segmentBlocked(e.x, e.z, nx, nz, this.obstacles, e.r * 0.55);
       e.x = clamp(nx, -ARENA_X, ARENA_X);
       e.z = clamp(nz, -ARENA_Z, ARENA_Z);
       if (this.rng.chance(dt * 30)) this.spawnDust(e.x - e.chargeDx * 0.8, e.z - e.chargeDz * 0.8, 1, 0x8a7f78);
-      if (hitWall || e.stateT <= 0) {
+      if (hitWall || hitObstacle || e.stateT <= 0) {
         e.state = "rest";
         e.stateT = 0.34;
         e.chargeCount++;
-        if (hitWall) {
+        if (hitWall || hitObstacle) {
           this.shake = Math.max(this.shake, 0.6);
           this.hooks.sfx("explosion", { vol: 0.5 });
           this.spawnDust(e.x, e.z, 14, 0x9a8f88);
@@ -1422,6 +1782,9 @@ export class Arena {
         e.x += (wx / wd) * sp * dt;
         e.z += (wz / wd) * sp * dt;
         e.walkPhase += dt * 3;
+        const res = resolveObstacles(e.x, e.z, e.r * 0.9, this.obstacles);
+        e.x = clamp(res.x, -ARENA_X, ARENA_X);
+        e.z = clamp(res.z, -ARENA_Z, ARENA_Z);
       }
       e.yaw = lerpAngle(e.yaw, yawToPlayer, 1 - Math.exp(-3.5 * dt));
       e.attackCd -= dt;
@@ -1568,21 +1931,21 @@ export class Arena {
 
   fireBullet(x: number, z: number, yaw: number, speed: number, dmg: number, color: RGB, size = 0.3, kind: EBullet["kind"] = "orb"): void {
     if (this.bullets.length >= MAX_BULLETS) return;
-    this.bullets.push({
-      x,
-      z,
-      vx: Math.sin(yaw) * speed,
-      vz: Math.cos(yaw) * speed,
-      r: size * 0.42,
-      dmg,
-      life: 10,
-      age: 0,
-      size,
-      color,
-      spin: this.rng.range(0, TAU),
-      dead: false,
-      kind,
-    });
+    const b = this.bulletPool.pop() ?? { x: 0, z: 0, vx: 0, vz: 0, r: 0, dmg: 0, life: 10, age: 0, size, color, spin: 0, dead: false, kind };
+    b.x = x;
+    b.z = z;
+    b.vx = Math.sin(yaw) * speed;
+    b.vz = Math.cos(yaw) * speed;
+    b.r = size * 0.42;
+    b.dmg = dmg;
+    b.life = 10;
+    b.age = 0;
+    b.size = size;
+    b.color = color;
+    b.spin = this.rng.range(0, TAU);
+    b.dead = false;
+    b.kind = kind;
+    this.bullets.push(b);
   }
 
   fireRing(x: number, z: number, count: number, speed: number, dmg: number, offset: number, color: RGB, size = 0.3): void {
@@ -1627,6 +1990,11 @@ export class Arena {
         });
       }
     }
+    for (let i = 0; i < this.bullets.length; i++) {
+      const b = this.bullets[i];
+      b.dead = true;
+      this.bulletPool.push(b);
+    }
     this.bullets.length = 0;
   }
 
@@ -1663,8 +2031,7 @@ export class Arena {
         }
       }
     }
-    if (this.bullets.length > 200) this.bullets = this.bullets.filter((b) => !b.dead);
-    else if (this.bullets.some((b) => b.dead)) this.bullets = this.bullets.filter((b) => !b.dead);
+    compactDead(this.bullets, this.bulletPool);
   }
 
   private updateShots(dt: number): void {
@@ -1677,7 +2044,7 @@ export class Arena {
         continue;
       }
       if (s.homing > 0) {
-        const target = this.nearestEnemy(s.x, s.z, 7.5);
+        const target = this.nearestEnemy(s.x, s.z, 7.5, true);
         if (target) {
           const speed = Math.hypot(s.vx, s.vz);
           const cur = Math.atan2(s.vx, s.vz);
@@ -1734,7 +2101,9 @@ export class Arena {
         const nx = s.vx / dl;
         const nz = s.vz / dl;
         s.hitIds.push(e.id);
-        this.dealDamage(e, s.dmg, s.crit, s.knockback, nx, nz, true);
+        let dmg = s.dmg;
+        if (s.execute && e.hp / e.maxHp < 0.35) dmg *= 1.8;
+        this.dealDamage(e, dmg, s.crit, s.knockback, nx, nz, true, s);
         s.pierce--;
         if (s.pierce < 0) {
           s.dead = true;
@@ -1742,7 +2111,7 @@ export class Arena {
         }
       }
     }
-    if (this.shots.some((s) => s.dead)) this.shots = this.shots.filter((s) => !s.dead);
+    compactDead(this.shots, this.shotPool);
     void p;
   }
 
@@ -1750,12 +2119,24 @@ export class Arena {
   // Damage, death, drops
   // -------------------------------------------------------------------------
 
-  private dealDamage(e: Enemy, amount: number, crit: boolean, knockback: number, nx: number, nz: number, fromPlayer: boolean): void {
+  private dealDamage(e: Enemy, amount: number, crit: boolean, knockback: number, nx: number, nz: number, fromPlayer: boolean, shot: Shot | null = null): void {
     if (e.dead || e.state === "spawning" || e.state === "dying") return;
     let dmg = amount;
     if (e.mod === "armored") dmg *= 0.7;
+    if (e.hexT > 0) dmg *= 1.22;
     e.hp -= dmg;
     e.hitFlash = 1;
+    // Signature weapon riders.
+    if (shot) {
+      if (shot.hex && e.hp > 0) e.hexT = 2.5;
+      if (shot.stun && !e.isBoss) {
+        e.stunT = Math.max(e.stunT, 0.55);
+        if (e.state === "windup" || e.state === "charge") {
+          e.state = "idle";
+          e.stateT = 0;
+        }
+      }
+    }
     this.run.stats.damageDealt += dmg;
     if (fromPlayer) {
       const kb = e.isBoss ? 0 : e.kind === "brute" ? 0.35 : 1;
@@ -1776,10 +2157,10 @@ export class Arena {
     this.hooks.sfx(crit ? "crit" : "hit", { pitch: e.isBoss ? 0.65 : this.rng.range(0.9, 1.15), vol: crit ? 0.9 : 0.6 });
     if (crit) this.hooks.rumble(0.3, 0.25, 60);
 
-    if (e.hp <= 0) this.killEnemy(e, nx, nz);
+    if (e.hp <= 0) this.killEnemy(e, nx, nz, !!shot?.bonusAsh);
   }
 
-  private killEnemy(e: Enemy, nx: number, nz: number): void {
+  private killEnemy(e: Enemy, nx: number, nz: number, bonusAsh = false): void {
     if (e.state === "dying" || e.dead) return;
     const p = this.player;
     e.hp = 0;
@@ -1838,7 +2219,7 @@ export class Arena {
 
     // Drops
     const tax = this.hasMod("tax");
-    const ashCount = this.rng.int(e.ashMin, e.ashMax) + (tax ? 2 : 0);
+    const ashCount = this.rng.int(e.ashMin, e.ashMax) + (tax ? 2 : 0) + (bonusAsh ? 1 : 0);
     for (let i = 0; i < ashCount; i++) {
       const ang = this.rng.range(0, TAU);
       const sp = this.rng.range(0.6, 2.4);
@@ -1872,16 +2253,16 @@ export class Arena {
   }
 
   private dropPickup(x: number, z: number, kind: "ash" | "heart", value: number, vx = 0, vz = 0): void {
-    this.pickups.push({
-      x: clamp(x, -ARENA_X, ARENA_X),
-      z: clamp(z, -ARENA_Z, ARENA_Z),
-      vx,
-      vz,
-      kind,
-      value,
-      age: this.rng.range(0, 3),
-      dead: false,
-    });
+    const pk = this.pickupPool.pop() ?? { x: 0, z: 0, vx: 0, vz: 0, kind, value: 1, age: 0, dead: false };
+    pk.x = clamp(x, -ARENA_X, ARENA_X);
+    pk.z = clamp(z, -ARENA_Z, ARENA_Z);
+    pk.vx = vx;
+    pk.vz = vz;
+    pk.kind = kind;
+    pk.value = value;
+    pk.age = this.rng.range(0, 3);
+    pk.dead = false;
+    this.pickups.push(pk);
   }
 
   private updatePickups(dt: number, magnetAll: boolean): void {
@@ -1943,7 +2324,7 @@ export class Arena {
         }
       }
     }
-    if (this.pickups.some((pk) => pk.dead)) this.pickups = this.pickups.filter((pk) => !pk.dead);
+    compactDead(this.pickups, this.pickupPool);
   }
 
   private addXp(amount: number): void {
@@ -2051,10 +2432,48 @@ export class Arena {
 
   addParticle(p: Omit<Particle, "dead" | "maxLife">): void {
     if (this.particles.length >= MAX_PARTICLES) {
-      // Replace the oldest-looking particle (index 0) instead of growing forever.
-      this.particles.shift();
+      // Overwrite the oldest active particle in place (ring): zero allocations, no shifting.
+      const idx = this.particleRing % MAX_PARTICLES;
+      this.particleRing = (this.particleRing + 1) % MAX_PARTICLES;
+      const t = this.particles[idx];
+      t.x = p.x;
+      t.y = p.y;
+      t.z = p.z;
+      t.vx = p.vx;
+      t.vy = p.vy;
+      t.vz = p.vz;
+      t.size = p.size;
+      t.life = p.life;
+      t.maxLife = p.life;
+      t.color = p.color;
+      t.glow = p.glow;
+      t.gravity = p.gravity;
+      t.drag = p.drag;
+      t.kind = p.kind;
+      t.settle = p.settle;
+      t.hex = p.hex;
+      t.dead = false;
+      return;
     }
-    this.particles.push({ ...p, maxLife: p.life, dead: false });
+    const t = this.particlePool.pop() ?? { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.1, life: 0.5, maxLife: 0.5, color: p.color, glow: 0, gravity: 0, drag: 0, kind: p.kind, settle: false, hex: 0, dead: false };
+    t.x = p.x;
+    t.y = p.y;
+    t.z = p.z;
+    t.vx = p.vx;
+    t.vy = p.vy;
+    t.vz = p.vz;
+    t.size = p.size;
+    t.life = p.life;
+    t.maxLife = p.life;
+    t.color = p.color;
+    t.glow = p.glow;
+    t.gravity = p.gravity;
+    t.drag = p.drag;
+    t.kind = p.kind;
+    t.settle = p.settle;
+    t.hex = p.hex;
+    t.dead = false;
+    this.particles.push(t);
   }
 
   private burstParticles(x: number, y: number, z: number, count: number, color: RGB, force: number, biasX = 0, biasZ = 0): void {
@@ -2251,35 +2670,52 @@ export class Arena {
         }
       }
     }
-    if (this.particles.length > 150 && this.particles.some((p) => p.dead)) {
-      this.particles = this.particles.filter((p) => !p.dead);
-    } else if (this.particles.some((p) => p.dead)) {
-      this.particles = this.particles.filter((p) => !p.dead);
-    }
+    compactDead(this.particles, this.particlePool);
   }
 
   pushText(x: number, y: number, z: number, text: string, color: string, size: TextFloat["size"] = "sm"): void {
-    if (this.texts.length >= MAX_TEXTS) this.texts.shift();
-    this.texts.push({
-      x: x + (size === "sm" ? this.rng.range(-0.15, 0.15) : 0),
-      y,
-      z,
-      text,
-      color,
-      age: 0,
-      life: size === "lg" ? 1.6 : size === "md" ? 1.15 : 0.75,
-      size,
-    });
+    const jitterX = size === "sm" ? this.rng.range(-0.15, 0.15) : 0;
+    const life = size === "lg" ? 1.6 : size === "md" ? 1.15 : 0.75;
+    if (this.texts.length >= MAX_TEXTS) {
+      const idx = this.textRing % MAX_TEXTS;
+      this.textRing = (this.textRing + 1) % MAX_TEXTS;
+      const t = this.texts[idx];
+      t.x = x + jitterX;
+      t.y = y;
+      t.z = z;
+      t.text = text;
+      t.color = color;
+      t.age = 0;
+      t.life = life;
+      t.size = size;
+      return;
+    }
+    const t = this.textPool.pop() ?? { x: 0, y: 0, z: 0, text: "", color: "#fff", age: 0, life: 1, size: "sm" };
+    t.x = x + jitterX;
+    t.y = y;
+    t.z = z;
+    t.text = text;
+    t.color = color;
+    t.age = 0;
+    t.life = life;
+    t.size = size;
+    this.texts.push(t);
   }
 
   private updateTexts(dt: number): void {
-    for (const t of this.texts) {
+    let w = 0;
+    for (let i = 0; i < this.texts.length; i++) {
+      const t = this.texts[i];
       t.age += dt;
       t.y += dt * (t.size === "sm" ? 1.4 : 0.8);
+      if (t.age >= t.life) {
+        this.textPool.push(t);
+      } else {
+        if (w !== i) this.texts[w] = t;
+        w++;
+      }
     }
-    if (this.texts.length > 0 && this.texts[0].age > this.texts[0].life) {
-      this.texts = this.texts.filter((t) => t.age < t.life);
-    }
+    this.texts.length = w;
   }
 
   // -------------------------------------------------------------------------
@@ -2306,9 +2742,22 @@ export class Arena {
     return { eye, target, fov };
   }
 
-  fillScene(r: CubeRenderer, renderTime: number): void {
+  fillScene(r: CubeRenderer, _renderTime: number): void {
     const t = this.time;
-    models.drawArenaShell(r, this.act, this.layout, this.obstacles, t, this.ambientTime(renderTime));
+    // Static geometry (floor, walls, obstacles) comes from the build-time baked binary pack when available,
+    // otherwise it is captured once per room at runtime (same code path, same result).
+    if (!this.shellData) {
+      const packed = assets.getShell(this.act.id, this.layout);
+      if (packed) {
+        this.shellData = packed;
+        this.shellSource = "binary";
+      } else {
+        this.shellData = r.capture((rr) => models.drawArenaShell(rr, this.act, this.layout, this.obstacles));
+        this.shellSource = "runtime";
+      }
+    }
+    r.appendRaw(this.shellData);
+    models.drawArenaDynamic(r, this.act, this.obstacles, t);
     models.drawDecals(r, this.decals, this.gibs);
     models.drawHazards(r, this.hazards, t);
     if (this.portal.active) models.drawPortal(r, this.portal.x, this.portal.z, this.portal.t, t, this.act);
@@ -2330,10 +2779,6 @@ export class Arena {
     models.drawShots(r, this.shots, t);
     models.drawBullets(r, this.bullets, t);
     models.drawParticles(r, this.particles);
-  }
-
-  private ambientTime(renderTime: number): number {
-    return renderTime;
   }
 
   // -------------------------------------------------------------------------
@@ -2412,6 +2857,21 @@ export class Arena {
       if (e.dead || e.state === "spawning" || e.state === "dying") continue;
       this.dealDamage(e, amount, false, 0, 0, 0, false);
     }
+  }
+
+  /** Debug/test helper: current squad orders (commander name → members and their orders). */
+  get squadInfo(): { commanders: number; members: number; orders: Record<string, number> } {
+    const orders: Record<string, number> = {};
+    let commanders = 0;
+    let members = 0;
+    for (const e of this.enemies) {
+      if (e.rank >= 3) commanders++;
+      if (e.commanderId !== null) {
+        members++;
+        orders[e.order] = (orders[e.order] ?? 0) + 1;
+      }
+    }
+    return { commanders, members, orders };
   }
 
   get waveInfo(): { index: number; total: number } {

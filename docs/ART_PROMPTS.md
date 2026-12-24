@@ -73,6 +73,8 @@ Dark 18+ voxel-cube roguelike environment art, everything built from chunky cube
 
 ## 3. Playable characters — the Heels (all 1:1, dark neutral background, even lighting)
 
+> Each Heel wields a **unique signature weapon**: The Heel → *Hell Nail*, The Butcher → *Meat Grinder*, The Knife → *Barber's Whisk*, The Preacher → *Sermon*, The Sack → *Dead Weight*, The Gravedigger → *Bone Picker*. The CHAR-01…06 prompts below already show those weapons in their classic forms (gold-barrelled nailgun, twin-barrel scattergun, teal repeater, floating purple orb, oversized hand cannon, bone-and-brass picker with shovel).
+
 ### CHAR-01 · The Heel
 ```text
 Dark 18+ voxel-cube game character reference, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, even studio lighting with a soft warm rim light from the left, dark neutral charcoal background, no text, no watermark. A stocky cube-built humanoid antihero standing in a confident relaxed pose, three-quarter front view, full body. Crimson red armoured cuboid torso with a small glowing gold chest emblem, dark charcoal cube limbs, pale bone-coloured cube head, two short golden horns on the top corners, two glowing amber cube eyes, a short crimson cape on the back. In his right hand a chunky blocky nailgun: steel-grey cube body, gold magazine and top rail, glowing yellow muzzle cube. Heroic but sleazy. 1:1.
@@ -178,6 +180,38 @@ Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp h
 ### WPN-05 · Hex Orb
 ```text
 Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. A HEX ORB: a floating purple glowing cube with a brilliant white-hot vertical core, surrounded by three tiny orbiting violet cubes at different heights, a faint violet glow beneath it. 1:1.
+```
+
+### Signature weapons — one unique weapon per Heel (1:1, single item, flat near-black background `#0d090c`)
+
+### WPN-06 · Hell Nail (The Heel)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. HELL NAIL: a compact, heavy pistol-nailgun built from crimson-red and gold cubes, steel-grey blocky barrel, gold top rail, a row of golden nail cubes loaded on the side, a glowing white-gold muzzle cube with a subtle halo. Looks like a showman's weapon. 1:1.
+```
+
+### WPN-07 · Meat Grinder (The Butcher)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. MEAT GRINDER: a brutal wide scattergun built from blood-red, dark iron and bone-white cubes, six short barrels arranged in a blocky row, small saw-tooth cubes along the underside, a bone-white grip, glowing orange muzzle cubes. 1:1.
+```
+
+### WPN-08 · Barber's Whisk (The Knife)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. BARBER'S WHISK: a slim, fast-looking teal and white cube machine-pistol, two parallel thin barrels like whisk blades, a white blocky scarf-like ribbon tied around the grip, glowing cyan muzzle cubes, tiny cyan speed spark cubes behind it. 1:1.
+```
+
+### WPN-09 · Sermon (The Preacher)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. SERMON: a floating violet hex-cube with a brilliant white-hot core, surrounded by a golden cube halo ring and three tiny orbiting purple cubes, a faint golden rune cube floating above it, soft violet and gold glow. 1:1.
+```
+
+### WPN-10 · Dead Weight (The Sack)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. DEAD WEIGHT: an absurdly oversized blocky hand cannon built from khaki, olive-brown and heavy iron cubes, a thick square barrel with a gold muzzle ring, short iron chain-link cubes hanging from the grip, a glowing red-orange muzzle core. 1:1.
+```
+
+### WPN-11 · Bone Picker (The Gravedigger)
+```text
+Voxel game item icon, one single object, chunky axis-aligned cubes only, crisp hard edges, clean digital 3D render, three-quarter isometric view, soft top-left lighting, flat near-black background (#0d090c), no ground shadow, no text, no frame, no watermark. BONE PICKER: a scavenger's nailgun built from dark grey and brass cubes with bone-white accents, a small blocky shovel blade mounted under the barrel like a bayonet, tiny glowing gold Ash cubes stuck to its side, a glowing acid-green muzzle cube. 1:1.
 ```
 
 ---
