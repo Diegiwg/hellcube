@@ -136,14 +136,51 @@ export class NavGrid {
     }
   }
 
-  /** Flow direction from (x,z) toward the current target, or null if blocked/unreachable. */
+  /**
+   * Flow direction from (x,z) toward the current target.
+   * If the enemy is pressed into an inflated obstacle cell (bigger enemies, corners, walls right next
+   * to the cell border) the cell itself is marked blocked; in that case we look for the best nearby
+   * free cell that is reachable in a straight line and steer toward it, so enemies slide around
+   * walls instead of pushing into them forever.
+   */
   dirAt(x: number, z: number): { x: number; z: number } | null {
-    const i = this.index(x, z);
-    if (this.blocked[i] || !isFinite(this.dist[i])) return null;
-    const dx = this.dirX[i];
-    const dz = this.dirZ[i];
-    if (dx === 0 && dz === 0) return null;
-    return { x: dx, z: dz };
+    const c0 = Math.max(0, Math.min(COLS - 1, Math.floor((x + ARENA_X) / CELL)));
+    const r0 = Math.max(0, Math.min(ROWS - 1, Math.floor((z + ARENA_Z) / CELL)));
+    const i = r0 * COLS + c0;
+    if (!this.blocked[i] && isFinite(this.dist[i])) {
+      const dx = this.dirX[i];
+      const dz = this.dirZ[i];
+      if (dx !== 0 || dz !== 0) return { x: dx, z: dz };
+    }
+    for (let rad = 1; rad <= 4; rad++) {
+      let bestScore = Infinity;
+      let bx = 0;
+      let bz = 0;
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          if (Math.max(Math.abs(dr), Math.abs(dc)) !== rad) continue;
+          const nc = c0 + dc;
+          const nr = r0 + dr;
+          if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+          const ni = nr * COLS + nc;
+          if (this.blocked[ni] || !isFinite(this.dist[ni])) continue;
+          const cx = -ARENA_X + (nc + 0.5) * CELL;
+          const cz = -ARENA_Z + (nr + 0.5) * CELL;
+          if (segmentBlocked(x, z, cx, cz, this.obstacles, 0.04)) continue;
+          const score = this.dist[ni] + rad * 0.4;
+          if (score < bestScore) {
+            bestScore = score;
+            bx = cx - x;
+            bz = cz - z;
+          }
+        }
+      }
+      if (bestScore < Infinity) {
+        const l = Math.hypot(bx, bz) || 1;
+        return { x: bx / l, z: bz / l };
+      }
+    }
+    return null;
   }
 
   /** Remaining path cost in cells from a point to the target (Infinity if unreachable). */

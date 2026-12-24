@@ -33,7 +33,8 @@ If the asset pack is missing or fails to load (for example opening `index.html` 
 | Character, enemy, boss and weapon rigs | No (parametric code) | They are animated every frame (walk swing, aim yaw, bob, hit flash, charge lean, casting pose, act palettes, elite crowns…). A rig is a function of entity state, not a static mesh. |
 | Flames, embers, spores, floating debris, portal, bullets, particles, decals | No | Animated / dynamic. |
 | UI, HUD, fonts | No | DOM/CSS; fonts are static files copied from `public/`. |
-| Audio | No | Synthesized live with WebAudio. |
+| Audio — 4 looping music tracks + 24 SFX (`audio-src/*` → `audio.hcaud`) | **Yes** (`audio.hcaud`) | Compile-time transcode to Ogg Vorbis (or MP3/WAV via env) and pack into one binary; runtime decodes once and plays buffers. Missing ids keep the procedural WebAudio fallback. |
+| UI art thumbnails from `docs/reference/` (portraits, act cards, merchant, end screens, banners) | **Yes** (`assets/art/*.jpg`) | `scripts/gen-art.ts` resizes approved reference images to small web JPEGs with ffmpeg; the UI shows them over the voxel-icon fallback and removes them on error if missing. |
 
 ## `*.hcshell` — arena static shell (HCSH v1)
 
@@ -108,6 +109,40 @@ Little-endian. Models are stored as axis-aligned boxes in model space (x right, 
 
 23 models and 161 boxes fit in **2,912 bytes** (about 18 bytes per box including the directory). Hero portrait icons (`data-icon="hero"`) are still generated from the character palette at runtime and are not part of this file.
 
+## `audio.hcaud` — baked audio pack (HCAU v1)
+
+Built by `scripts/compile-audio.ts` (`bun run audio` or as part of `bun run build`) from files in `audio-src/<asset-id>.(ogg|mp3|wav|flac|m4a|opus|aiff)`. Each source is transcoded with `ffmpeg` (music: stereo 44.1 kHz Ogg Vorbis q3; SFX: mono 44.1 kHz Ogg Vorbis q4; `HELLCUBE_AUDIO_CODEC=mp3|wav` switches the target) and packed into a single little-endian binary. All ids, kinds, loop flags and gains come from `src/gamedata/audio.ts`.
+
+**Header — 8 bytes**
+
+| Offset | Size | Type | Meaning |
+|---|---|---|---|
+| 0 | 4 | ASCII | Magic `HCAU` |
+| 4 | 2 | u16 | Version (`1`) |
+| 6 | 2 | u16 | Asset count |
+
+**Directory — one entry per asset, immediately after the header**
+
+| Offset | Size | Type | Meaning |
+|---|---|---|---|
+| 0 | 1 | u8 | `idLen` |
+| 1 | `idLen` | ASCII | Asset id (e.g. `music_combat`, `shoot`, `boss_roar`) |
+| +0 | 1 | u8 | `kind`: `1` = music, `0` = SFX |
+| +1 | 1 | u8 | `loop` (1 = looping music) |
+| +2 | 1 | u8 | `codec`: `0` = Ogg Vorbis, `1` = MP3, `2` = PCM WAV |
+| +3 | 1 | u8 | reserved (`0`) |
+| +4 | 4 | u32 | `byteLength` of the payload |
+| +8 | 4 | u32 | `dataOffset` (bytes from the start of the file) |
+| +12 | 4 | f32 | `gain` multiplier applied on top of the Options sliders |
+
+Payloads follow the directory back-to-back in directory order. The runtime (`src/engine/audioPack.ts`) validates magic/version/bounds and hands each payload to `decodeAudioData`; undecodable entries are skipped and fall back to the synth for that id only.
+
+With the current `audio-src/` pack: **28 assets (4 music + 24 SFX) · 3.44 MB · codec=ogg**. Without `audio-src/` files the compiler emits nothing and the game uses its procedural WebAudio synth. Prompts for every asset: [`AUDIO_PROMPTS.md`](AUDIO_PROMPTS.md).
+
+## `assets/art/` — UI art thumbnails
+
+`scripts/gen-art.ts` converts selected approved images from `docs/reference/` into small JPEG thumbnails (`char-*.jpg`, `boss-*.jpg`, `act-1..3.jpg`, `merchant.jpg`, `end-death.jpg`, `end-victory.jpg`, `title.jpg`). They are referenced by relative URL from `src/ui/screens.ts` / `src/ui/icons.ts` and are always optional: a missing file triggers `onerror` and the voxel icon/gradient fallback remains visible.
+
 ## `manifest.json`
 
 Written next to the binaries; fetched first by the runtime (with `cache: "no-cache"`), then all shells and the icon pack are loaded in parallel.
@@ -119,24 +154,35 @@ Written next to the binaries; fetched first by the runtime (with `cache: "no-cac
   "shells": {
     "1_open": { "file": "shells/1_open.hcshell", "cubes": 1235, "bytes": 54356, "act": 1, "layout": "open" }
   },
-  "icons": { "file": "icons.hcvx", "models": 23, "boxes": 161, "bytes": 2912 }
+  "icons": { "file": "icons.hcvx", "models": 23, "boxes": 161, "bytes": 2912 },
+  "audio": {
+    "file": "audio.hcaud",
+    "count": 28,
+    "bytes": 3520000,
+    "codec": "ogg",
+    "assets": {
+      "music_combat": { "kind": "music", "loop": true, "gain": 0.55, "codec": 0, "bytes": 753000 }
+    }
+  }
 }
 ```
 
-Totals at the time of writing: **21 shells · 26,396 cubes · ≈ 1.1 MB**, icons **2.9 KB**. The whole `dist/` is ≈ 1.7 MB.
+`audio` is `null` when no audio sources were compiled. Totals at the time of writing: **21 shells · 26,396 cubes · ≈ 1.1 MB**, icons **2.9 KB**, audio **28 assets · ≈ 3.4 MB**, UI art thumbnails **16 JPEGs · ≈ 1.3 MB**.
 
 ## Commands
 
 ```bash
-bun run assets    # regenerate dist/assets and print the file table (cubes, bytes)
-bun run build     # bundle + copy static files + bake assets
+bun run assets    # regenerate dist/assets (cubes) and print the file table (cubes, bytes)
+bun run audio     # compile audio-src/* into dist/assets/audio.hcaud and print the asset table
+bun run build     # bundle + copy static files + bake cubes, audio and UI art thumbnails
 bun run dev       # rebuild (including assets) on every change + live reload
-bun run test      # smoke test: checks shells 21/21, icons from binary, arena shell source == "binary"
+bun run test      # smoke test: shells 21/21, icons from binary, audio pack loaded/decoded, UI art, arena shell source == "binary"
 ```
 
 In the dev console:
 
-- `assets` — shows pack status, manifest generator, icon stats and the shell list; when in combat also whether the current arena shell came from `binary` or `runtime`.
+- `assets` — shows pack status, manifest generator, icon/audio stats and the shell list; when in combat also whether the current arena shell came from `binary` or `runtime`.
+- `audio` — audio pipeline status: `mode=pack|pack-loading|synth`, decoded/total buffers, current music track, baked ids.
 - `state` — arena line ends with `shell=binary` (or `shell=runtime` if the fallback was used).
 
 ## Determinism & versioning

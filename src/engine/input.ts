@@ -136,11 +136,16 @@ export class Input {
 
     window.addEventListener("gamepadconnected", () => {
       this.refreshGamepadMeta();
+      if (this.gpConnected) this.setDevice("gamepad");
     });
     window.addEventListener("gamepaddisconnected", () => {
       this.refreshGamepadMeta();
+      if (!this.gpConnected && this.device === "gamepad") this.setDevice("kbm");
     });
     this.refreshGamepadMeta();
+    // A gamepad that is already connected when the game boots becomes the active device right
+    // away, so prompts show gamepad buttons without needing a button press first.
+    if (this.gpConnected) this.device = "gamepad";
   }
 
   private setDevice(d: Device): void {
@@ -208,6 +213,10 @@ export class Input {
     if (connected !== this.gpConnected || (pad && pad.id !== this.gpName)) {
       this.gpConnected = connected;
       this.gpName = pad ? pad.id : "";
+      // Plugging in a gamepad switches controls and prompts to it immediately; unplugging it
+      // falls back to keyboard + mouse. Any key/mouse input also switches back instantly.
+      if (connected) this.setDevice("gamepad");
+      else if (this.device === "gamepad") this.setDevice("kbm");
       window.dispatchEvent(new CustomEvent("hc-gamepad", { detail: connected }));
     }
 

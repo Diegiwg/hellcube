@@ -36,6 +36,9 @@ Prompts live in [`../ART_PROMPTS.md`](../ART_PROMPTS.md) (one prompt = one image
 | `BOSS-02` | [`boss-02_the-glutton.png`](boss-02_the-glutton.png) | Downloads/22.png | The Glutton — The Maw That Ate Itself (4:5) | 1122×1402 |
 | `BOSS-03` | [`boss-03_the-crowned.png`](boss-03_the-crowned.png) | Downloads/23.png | The Crowned — The Last Block (4:5) | 1122×1402 |
 
+| `VFX-01` | [`vfx-01_enemy-bullets.png`](vfx-01_enemy-bullets.png) | Downloads/29.png | Enemy bullet set — seven glowing cubes (orange, yellow, acid green, cyan, violet, magenta, pink) | 1672×941 |
+| `VFX-01 (alt)` | [`vfx-01_enemy-bullets-sparks_alt.png`](vfx-01_enemy-bullets-sparks_alt.png) | Downloads/30.png | Enemy bullet set (alt) — same colours with trailing spark cubes | 1672×941 |
+
 ## Multi-item sheets
 
 These are the `24.png`–`28.png` sheets plus the cleaner `Duck-ai-image-*.jpeg` alternatives. They cover several prompts in one image; the Duck variants are the cleanest for individual item/weapon icons.
@@ -53,6 +56,16 @@ These are the `24.png`–`28.png` sheets plus the cleaner `Duck-ai-image-*.jpeg`
 | `CON-01…02 (alt)` | [`con-sheet-02_consumables_alt.jpg`](con-sheet-02_consumables_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-30 (1).jpeg | Consumables sheet (alt) |
 | `TRK-01…06 (alt)` | [`trk-sheet-02_trinkets_alt.jpg`](trk-sheet-02_trinkets_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-30.jpeg | Trinket sheet (alt) |
 
+| `VFX-02 (alt)` | [`vfx-02_player-shots_alt.jpg`](vfx-02_player-shots_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-32 (1).jpeg | Player shots — gold, orange, cyan, red-orange, violet bolts and a white-gold crit |
+| `VFX-01 (alt)` | [`vfx-01_enemy-bullets_alt.jpg`](vfx-01_enemy-bullets_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-32.jpeg | Enemy bullet set (Duck alt) — seven glowing cubes |
+| `VFX-03 (alt)` | [`vfx-03_gore-and-splats_alt.jpg`](vfx-03_gore-and-splats_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-33.jpeg | Blood, gore and splats on mauve stone tiles |
+| `VFX-05 (alt)` | [`vfx-05_exit-portal_alt.jpg`](vfx-05_exit-portal_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-34 (1).jpeg | Exit portal — cyan cube ring, pylons and beam |
+| `VFX-04 (alt)` | [`vfx-04_telegraphs_alt.jpg`](vfx-04_telegraphs_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-34.jpeg | Spawn telegraph (red square) and charge telegraph (orange chevrons) |
+| `STORY-01 (alt)` | [`story-01_the-descent_alt.jpg`](story-01_the-descent_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-35 (1).jpeg | The Descent — corridor toward the glowing gate (21:9) |
+| `STORY-02 (alt)` | [`story-02_aftermath_alt.jpg`](story-02_aftermath_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-35 (2).jpeg | Aftermath — blood-soaked arena, Ash cubes and portal (21:9) |
+| `VFX-06 (alt)` | [`vfx-06_ember-rain_alt.jpg`](vfx-06_ember-rain_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-35.jpeg | Ember Rain hazard telegraph — orange square and falling ember |
+| `STORY-03 (alt)` | [`story-03_hooded-merchant_alt.jpg`](story-03_hooded-merchant_alt.jpg) | Downloads/Duck-ai-image-2026-12-24-14-36.jpeg | The Hooded Merchant — market stall with green lanterns |
+
 ## Art direction notes taken from these references
 
 - **Cubes are chunky and readable**: large blocks, clear bevels, strong emissive accents on eyes, muzzles, runes and flames.
@@ -64,13 +77,15 @@ These are the `24.png`–`28.png` sheets plus the cleaner `Duck-ai-image-*.jpeg`
 - **Bosses** each own a colour: Butcher = crimson + bone + ember orange, Glutton = bile green + bronze, Crowned = obsidian violet + gold + magenta.
 - **Signature weapons** (Duck sheet `14-28` is the canonical reference): Hell Nail = red/gold showman pistol with glowing gold barrel; Meat Grinder = red/black multi-barrel block with teeth; Barber's Whisk = teal/white twin-barrel with ribbon; Sermon = violet orb inside a gold halo ring; Dead Weight = khaki/iron cannon with chain and bone; Bone Picker = dark grey/brass gun with a bone shovel bayonet and green muzzle.
 - **Items**: colour-coded rarity borders in the UI; icons follow the sheets — grey/blue plate, tan leather, dark harness with hooks, crimson rags; brass/gold sigil, ivory fang, gold coin stack, red heart in a green jar, pale feather, ivory die; steel-framed flasks with red/orange liquid.
+- **VFX language**: enemy bullets are glowing cubes with a white-hot core, seven colours (orange, yellow, acid green, cyan, violet, magenta, pink); player shots are elongated cube bolts with short trails and a white-gold crit. Telegraphs are flat square outlines on the floor (red = spawn, orange = ember rain, chevron line = charge), the portal is a cyan cube ring with pylons and a stacked-cube beam.
+- **Story vignettes**: the descent corridor (21:9), the aftermath arena and the green-lit hooded merchant stall are the canonical mood shots for loading screens and the store page.
 
 ## Still to generate
 
 | Prompt range | Category | Suggested filename prefix |
 |---|---|---|
-| `VFX-01` … `VFX-06` | Bullet sets, shots, gore, telegraphs, portal, ember rain | `vfx-01_enemy-bullets.png` … |
-| `STORY-01` … `STORY-03` | Descent, Aftermath, Hooded Merchant | `story-01_the-descent.png` … |
-| `UI-01` … `UI-14` | UI/UX mockups and flow infographic (see `../UI_UX.md`) | `ui-01_title.png` … |
+| `UI-01` … `UI-14` | UI/UX mockups and the player-flow infographic (see `../UI_UX.md`) | `ui-01_title.png` … |
 | `SHEET-01` … `SHEET-02` | Optional character/enemy spritesheets (only if switching to raster sprites) | `sheet-01_the-heel.png` … |
-| Optional extras | Individual single-item icons (one item per image) if you want closer references than the sheets | `wpn-06_hell-nail.png`, `arm-01_iron-plate.png`, … |
+| Optional extras | Single-image versions of VFX-02…06 / STORY-01…03 (currently covered by the Duck alt images) and single-item icons (currently covered by the weapon/armor/trinket/consumable sheets) | `vfx-02_player-shots.png`, `wpn-06_hell-nail.png`, … |
+
+> Audio prompts (music + SFX) live in [`../AUDIO_PROMPTS.md`](../AUDIO_PROMPTS.md). Audio files are not part of this folder: drop them in `audio-src/` at the repository root.

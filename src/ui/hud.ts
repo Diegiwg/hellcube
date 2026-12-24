@@ -8,7 +8,7 @@ import { RARITY_INFO } from "../game/types";
 import { xpToNext } from "../game/stats";
 import { WEAPON_BASES } from "../game/data/items";
 import { Settings } from "../game/campaign";
-import { heroIconHtml, iconHtml, paintIcons } from "./icons";
+import { heroPortraitHtml, iconHtml, paintIcons } from "./icons";
 
 interface HudRefs {
   hpFill: HTMLElement;
@@ -16,7 +16,9 @@ interface HudRefs {
   hpText: HTMLElement;
   xpFill: HTMLElement;
   xpText: HTMLElement;
+  xpBar: HTMLElement;
   level: HTMLElement;
+  items: HTMLElement;
   ash: HTMLElement;
   blood: HTMLElement;
   fire: HTMLElement;
@@ -60,12 +62,13 @@ export class Hud {
     this.root.innerHTML = `
       <div class="hud-top">
         <div class="hud-left">
-          <div class="hud-portrait">${heroIconHtml(ch.palette, "icon hud-hero")}</div>
+          <div class="hud-portrait">${heroPortraitHtml(run.characterId, ch.palette, "icon hud-hero")}</div>
           <div class="hud-vitals">
             <div class="hud-name-row">
               <span class="hud-name"></span>
               <span class="hud-class">${ch.name.toUpperCase()}</span>
               <span class="hud-level">LV 1</span>
+              <span class="hud-items" hidden></span>
               <span class="hud-points" hidden></span>
             </div>
             <div class="hp-bar"><div class="hp-lag"></div><div class="hp-fill"></div><span class="hp-text">100 / 100</span></div>
@@ -106,7 +109,9 @@ export class Hud {
       hpText: q(".hp-text"),
       xpFill: q(".xp-fill"),
       xpText: q(".xp-text"),
+      xpBar: q(".xp-bar"),
       level: q(".hud-level"),
+      items: q(".hud-items"),
       ash: q(".ash-val"),
       blood: q(".flask-chip.blood .flask-count"),
       fire: q(".flask-chip.fire .flask-count"),
@@ -188,17 +193,28 @@ export class Hud {
     this.vignette.classList.toggle("low-hp", hpPct < 0.32 && p.alive);
     this.vignette.classList.toggle("danger", p.hurtFlash > 0.25);
 
-    // XP
-    const need = xpToNext(run.level);
-    const xpPct = run.level >= 30 ? 1 : clamp(run.xp / need, 0, 1);
-    r.xpFill.style.width = `${xpPct * 100}%`;
-    r.xpText.textContent = run.level >= 30 ? "MAX LEVEL" : `${run.xp} / ${need} XP`;
-    r.level.textContent = `LV ${run.level}`;
-    if (run.attrPoints > 0) {
-      r.points.hidden = false;
-      r.points.textContent = `+${run.attrPoints} PT${run.attrPoints > 1 ? "S" : ""}`;
-    } else {
+    // Campaign: XP bar + level. Roguelike: no XP or levels — show the stacked item count instead.
+    if (run.mode === "roguelike") {
+      r.level.style.display = "none";
+      r.xpBar.style.display = "none";
+      r.items.hidden = false;
+      r.items.textContent = `${run.relics.length + 1} ITEM${run.relics.length + 1 === 1 ? "" : "S"}`;
       r.points.hidden = true;
+    } else {
+      r.level.style.display = "";
+      r.xpBar.style.display = "";
+      r.items.hidden = true;
+      const need = xpToNext(run.level);
+      const xpPct = run.level >= 30 ? 1 : clamp(run.xp / need, 0, 1);
+      r.xpFill.style.width = `${xpPct * 100}%`;
+      r.xpText.textContent = run.level >= 30 ? "MAX LEVEL" : `${run.xp} / ${need} XP`;
+      r.level.textContent = `LV ${run.level}`;
+      if (run.attrPoints > 0) {
+        r.points.hidden = false;
+        r.points.textContent = `+${run.attrPoints} PT${run.attrPoints > 1 ? "S" : ""}`;
+      } else {
+        r.points.hidden = true;
+      }
     }
 
     // Currency & consumables
@@ -213,8 +229,10 @@ export class Hud {
     r.dashFill.style.width = `${dashPct * 100}%`;
     r.dashWrap.classList.toggle("ready", dashPct >= 1);
 
-    // Room info
+    // Room info (survival timer or boss label)
     r.wave.textContent = arena.roomLabel;
+    const surv = arena.survivalInfo;
+    r.wave.classList.toggle("urgent", !!surv && surv.urgent);
     const mod = arena.roomModifierDef();
     if (mod) {
       r.mod.hidden = false;

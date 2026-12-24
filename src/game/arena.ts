@@ -16,11 +16,12 @@ import {
   FINAL_ACT,
   ROOM_MODIFIERS,
   RoomModifierId,
-  SpawnDef,
-  WaveDef,
-  generateWaves,
   getAct,
+  pickEliteChampion,
+  pickSurvivalPack,
   scaleFor,
+  survivalDuration,
+  survivalSpawnInterval,
 } from "./data/acts";
 import { WEAPON_BASES } from "./data/items";
 import { computeStats, xpToNext } from "./stats";
@@ -289,6 +290,12 @@ export interface ArenaHooks {
 
 const BLOOD_HEXES = [0x5c0a12, 0x6e0d16, 0x470810, 0x7a1018];
 
+/** Seconds → "m:ss" for survival timers. */
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, "0")}`;
+}
+
 export class Arena {
   readonly run: RunState;
   readonly hooks: ArenaHooks;
@@ -300,8 +307,11 @@ export class Arena {
   readonly layout: LayoutId;
   readonly obstacles: Obstacle[];
   readonly modifiers: RoomModifierId[];
-  readonly waves: WaveDef[];
   readonly bossEncounter: boolean;
+  /** Survival rooms: enemies keep spawning until timeLeft reaches 0. Boss rooms are kill-the-boss instead. */
+  readonly survival: boolean;
+  readonly surviveDuration: number;
+  timeLeft: number;
   stats: BuildStats;
 
   player: PlayerState;
@@ -317,7 +327,7 @@ export class Arena {
   portal: PortalState = { x: 0, z: -5.35, active: false, t: 0 };
   banner: Banner | null = null;
 
-  phase: "intro" | "fighting" | "intermission" | "cleared" | "dead" | "done" = "intro";
+  phase: "intro" | "fighting" | "cleared" | "dead" | "done" = "intro";
   time = 0;
   hitstop = 0;
   shake = 0;
@@ -336,8 +346,8 @@ export class Arena {
   shellSource: "binary" | "runtime" | null = null;
 
   private introT = 0.8;
-  private intermissionT = 0;
-  private waveIndex = -1;
+  private spawnTimer = 0;
+  private packIndex = 0;
   private decalIdx = 0;
   private gibIdx = 0;
   private nextEnemyId = 1;
@@ -370,13 +380,16 @@ export class Arena {
     this.nav.setObstacles(this.obstacles);
     this.modifiers = run.roomModifier ? [run.roomModifier] : [];
     this.bossEncounter = this.nodeType === "boss";
-    this.waves = this.bossEncounter ? [] : generateWaves(this.rng, run.act, this.depth, this.nodeType, this.modifiers);
+    this.survival = !this.bossEncounter;
+    this.surviveDuration = this.survival ? survivalDuration(this.act.id, this.depth, this.nodeType) : 0;
+    this.timeLeft = this.surviveDuration;
     this.stats = computeStats({
       characterId: run.characterId,
       traits: run.traits,
       baseAttrs: run.baseAttrs,
       level: run.level,
       equipment: run.equipment,
+      relics: run.relics,
     });
     const maxHp = this.stats.maxHp;
     const startHp = clamp(run.hp > 0 ? run.hp : maxHp, 1, maxHp);
@@ -423,9 +436,8 @@ export class Arena {
       this.banner = { text: bd.name, sub: bd.title, color: this.act.accentHex, t: 2.4, maxT: 2.4 };
     } else {
       const mod = this.modifiers[0] ? ROOM_MODIFIERS[this.modifiers[0]] : null;
-      const title = this.nodeType === "elite" ? "CHAMPION AHEAD" : "DESCEND";
-      const sub = mod ? `${mod.name} — ${mod.desc}` : `Wave 1 of ${this.waves.length}`;
-      this.banner = { text: title, sub, color: mod ? mod.color : "#e8dfd0", t: 1.9, maxT: 1.9 };
+      const sub = mod ? `${mod.name} — ${mod.desc}` : `Hold out for ${formatClock(this.surviveDuration)}${this.nodeType === "elite" ? " · Champion ahead" : ""}`;
+      this.banner = { text: "SURVIVE", sub, color: mod ? mod.color : "#e8dfd0", t: 2.1, maxT: 2.1 };
     }
   }
 
@@ -442,6 +454,7 @@ export class Arena {
       baseAttrs: this.run.baseAttrs,
       level: this.run.level,
       equipment: this.run.equipment,
+      relics: this.run.relics,
     });
     const p = this.player;
     p.maxHp = this.stats.maxHp;
@@ -501,17 +514,9 @@ export class Arena {
           this.hooks.sfx("bossRoar");
           this.hooks.rumble(0.9, 0.7, 350);
         } else {
-          this.spawnNextWave();
+          this.startSurvival();
         }
       }
-      return;
-    }
-
-    if (this.phase === "intermission") {
-      this.intermissionT -= dt;
-      this.updateShots(dt);
-      this.updatePickups(dt, false);
-      if (this.intermissionT <= 0) this.spawnNextWave();
       return;
     }
 
@@ -541,20 +546,8 @@ export class Arena {
           this.bossRef = null;
           this.enterCleared();
         }
-      } else if (this.enemies.length === 0) {
-        if (this.waveIndex < this.waves.length - 1) {
-          this.phase = "intermission";
-          this.intermissionT = 1.15;
-          this.banner = {
-            text: "WAVE CLEARED",
-            sub: `Next: wave ${this.waveIndex + 2} of ${this.waves.length}`,
-            color: "#74e08a",
-            t: 1.3,
-            maxT: 1.3,
-          };
-        } else {
-          this.enterCleared();
-        }
+      } else {
+        this.updateSurvival(dt);
       }
       return;
     }
@@ -641,7 +634,10 @@ export class Arena {
 
     if (aimValid) p.aimYaw = yawOf(p.aimX, p.aimZ);
     p.yaw = lerpAngle(p.yaw, p.aimYaw, 1 - Math.exp(-22 * dt));
-    p.firing = aimValid && (input.fireHeld || autoShoot);
+    // Auto Shoot QoL: when the assist is firing for you (no trigger held) do not empty shots
+    // into a wall right in front of the muzzle — e.g. cursor resting on a wall or an enemy behind it.
+    const wallAhead = autoShoot && !autoTargeted && !input.fireHeld && aimValid && segmentBlocked(p.x, p.z, p.x + p.aimX * 1.5, p.z + p.aimZ * 1.5, this.obstacles, 0.02);
+    p.firing = aimValid && (input.fireHeld || autoShoot) && !wallAhead;
 
     // --- Movement ---
     const moveLen = Math.hypot(input.moveX, input.moveZ);
@@ -725,7 +721,11 @@ export class Arena {
     const n = Math.max(1, w.count + s.extraProjectiles);
     const fan = w.count > 1 ? w.spread : Math.max(w.spread, 0.135 * (n - 1));
     const baseYaw = p.aimYaw;
-    const muzzle = 0.58;
+    // Keep the muzzle out of walls when hugging an obstacle: pull the spawn point back toward the player.
+    let muzzle = 0.58;
+    while (muzzle > 0.12 && pointBlocked(p.x + Math.sin(baseYaw) * muzzle, p.z + Math.cos(baseYaw) * muzzle, 0.06, this.obstacles)) {
+      muzzle -= 0.1;
+    }
     const px = p.x + Math.sin(baseYaw) * muzzle;
     const pz = p.z + Math.cos(baseYaw) * muzzle;
 
@@ -1024,16 +1024,89 @@ export class Arena {
   // Waves, boss and enemy spawning
   // -------------------------------------------------------------------------
 
-  private spawnNextWave(): void {
-    this.waveIndex++;
+  // -------------------------------------------------------------------------
+  // Survival encounters: hold out until the timer runs out while packs keep spawning.
+  // -------------------------------------------------------------------------
+
+  /** Maximum living enemies in the arena — a proper horde, scaled by act and depth. */
+  private hordeCap(): number {
+    const base = 52 + this.depth * 5 + (this.act.id - 1) * 22; // 57 (act 1, depth 1) … 135 (act 3, depth 8)
+    const cap = this.hasMod("swarm") ? Math.round(base * 1.25) : base;
+    return Math.min(170, cap);
+  }
+
+  private startSurvival(): void {
     this.phase = "fighting";
-    const wave = this.waves[this.waveIndex];
-    if (!wave) return;
-    const baseDelay = 0;
-    wave.spawns.forEach((sp, i) => {
-      const pos = this.findSpawnPos(3.4 + (i % 3) * 0.3);
-      this.spawnEnemy(sp.kind, pos.x, pos.z, { elite: sp.elite, mod: sp.mod, delay: baseDelay + i * 0.11 });
+    this.packIndex = 0;
+    if (this.nodeType === "elite") {
+      // A champion opens the fight, surrounded by a horde.
+      const champ = pickEliteChampion(this.rng, this.act.id, this.depth);
+      const p1 = this.findSpawnPos(4.2);
+      this.spawnEnemy(champ.kind, p1.x, p1.z, { elite: true, mod: champ.mod, delay: 0 });
+      const escort = 4 + Math.min(4, this.depth);
+      for (let i = 0; i < escort; i++) {
+        const pos = this.findSpawnPos(4.4 + (i % 4) * 0.4);
+        this.spawnEnemy("grunt", pos.x, pos.z, { delay: 0.08 * (i + 1) });
+      }
+      this.spawnPack();
+      this.spawnTimer = 1.6;
+    } else {
+      // Open with two packs so the horde is already on screen when the fight begins.
+      this.spawnPack();
+      this.spawnPack();
+      this.spawnTimer = 1.4;
+    }
+  }
+
+  private packIntensity(): number {
+    return this.surviveDuration > 0 ? Math.min(1, Math.max(0, 1 - this.timeLeft / this.surviveDuration)) : 0;
+  }
+
+  private spawnPack(): void {
+    const eliteRoom = this.nodeType === "elite";
+    const defs = pickSurvivalPack(this.rng, this.act.id, this.depth, this.packIntensity(), eliteRoom, this.hasMod("swarm"));
+    defs.forEach((sp, i) => {
+      const pos = this.findSpawnPos(4.6 + (i % 4) * 0.4);
+      this.spawnEnemy(sp.kind, pos.x, pos.z, { elite: sp.elite, mod: sp.mod, delay: i * 0.05 });
     });
+    this.packIndex++;
+  }
+
+  private updateSurvival(dt: number): void {
+    this.timeLeft -= dt;
+    if (this.timeLeft <= 0) {
+      this.timeLeft = 0;
+      this.finishSurvival();
+      return;
+    }
+    this.spawnTimer -= dt;
+    if (this.spawnTimer > 0) return;
+    const cap = this.hordeCap();
+    // Keep the screen full: when the horde has been thinned out, send extra packs immediately.
+    const maxPacks = this.enemies.length < cap * 0.5 ? 3 : 1;
+    for (let n = 0; n < maxPacks && this.enemies.length < cap; n++) this.spawnPack();
+    const intensity = this.packIntensity();
+    this.spawnTimer += survivalSpawnInterval(intensity, this.nodeType === "elite") * this.rng.range(0.9, 1.1);
+  }
+
+  /** Timer reached zero: the remaining pack is purged in a shower of gore and the gate opens. */
+  private finishSurvival(): void {
+    const list = this.enemies;
+    if (list.length > 0) {
+      for (const e of list) {
+        if (e.dead || e.isBoss) continue;
+        const hex = this.enemyTintHex(e);
+        this.spawnGore(e.x, e.z, e.state === "spawning" ? 6 : 14, hex, 1.0);
+        this.addDecal(e.x + this.rng.range(-0.4, 0.4), e.z + this.rng.range(-0.4, 0.4), this.rng.range(0.3, 0.6), BLOOD_HEXES[this.rng.int(0, BLOOD_HEXES.length - 1)]);
+      }
+      list.length = 0;
+      this.shake = Math.max(this.shake, 0.55);
+      this.flash = Math.max(this.flash, 0.35);
+      this.flashColor = [1, 0.85, 0.55];
+      this.hooks.sfx("explosion", { vol: 0.6 });
+      this.hooks.sfx("portal");
+    }
+    this.enterCleared();
   }
 
   private findSpawnPos(minPlayerDist: number): { x: number; z: number } {
@@ -2329,6 +2402,8 @@ export class Arena {
 
   private addXp(amount: number): void {
     const run = this.run;
+    // Roguelike has no XP and no levels: the Heel only changes through items.
+    if (run.mode === "roguelike") return;
     run.xp += Math.round(amount * this.stats.xpMult);
     let leveled = 0;
     while (run.level < MAX_LEVEL && run.xp >= xpToNext(run.level)) {
@@ -2417,8 +2492,8 @@ export class Arena {
     this.clearBullets(true);
     this.hazards = [];
     this.banner = {
-      text: this.bossEncounter ? "WARDEN SLAIN" : "ARENA CLEARED",
-      sub: "Step into the gate",
+      text: this.bossEncounter ? "WARDEN SLAIN" : "SURVIVED",
+      sub: "The gate is open — step into it",
       color: "#74e08a",
       t: 2.4,
       maxT: 2.4,
@@ -2805,15 +2880,16 @@ export class Arena {
     return n;
   }
 
+  /** Finishes the survival timer immediately (the next simulation step purges the pack). */
   devSkipWave(): void {
-    if (this.bossEncounter) return;
-    for (const e of this.enemies) {
-      if (!e.dead && e.state !== "dying") {
-        e.dead = true;
-        this.run.stats.kills++;
-        this.addXp(e.xp);
-      }
-    }
+    if (!this.survival) return;
+    this.timeLeft = Math.min(this.timeLeft, 0.02);
+  }
+
+  /** Dev helper: set the remaining survival time in seconds. */
+  devSetTimer(seconds: number): void {
+    if (!this.survival) return;
+    this.timeLeft = clamp(seconds, 0.02, 3600);
   }
 
   devForceClear(): void {
@@ -2874,8 +2950,10 @@ export class Arena {
     return { commanders, members, orders };
   }
 
-  get waveInfo(): { index: number; total: number } {
-    return { index: Math.max(0, this.waveIndex), total: this.waves.length };
+  /** Survival timer info for the HUD (null in boss rooms). */
+  get survivalInfo(): { timeLeft: number; duration: number; intensity: number; urgent: boolean } | null {
+    if (!this.survival) return null;
+    return { timeLeft: Math.max(0, this.timeLeft), duration: this.surviveDuration, intensity: this.packIntensity(), urgent: this.timeLeft <= 10 };
   }
 
   get boss(): Enemy | null {
@@ -2886,10 +2964,10 @@ export class Arena {
     return this.modifiers[0] ? ROOM_MODIFIERS[this.modifiers[0]] : null;
   }
 
-  /** Used by the HUD for the little "WAVE 1/2" label. */
+  /** Used by the HUD for the room status label ("SURVIVE 0:47" or "WARDEN"). */
   get roomLabel(): string {
     if (this.bossEncounter) return "WARDEN";
-    return `WAVE ${Math.min(this.waves.length, Math.max(1, this.waveIndex + 1))}/${this.waves.length}`;
+    return `SURVIVE ${formatClock(this.timeLeft)}`;
   }
 
   /** "boss health bar" support. */

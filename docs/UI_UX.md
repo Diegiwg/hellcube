@@ -37,7 +37,8 @@ This document captures how the HELLCUBE interface should behave and feel. It has
 - Focus ring (gold outline) is only shown when the player is navigating with keyboard or gamepad; moving the mouse hides it.
 - Gamepad: D-pad / left stick = navigate · **A** = confirm · **B** = back/close · **Start** = pause/resume · **Y** = inventory · **RB / RT** = next tab · **LB / LT** = previous tab · right stick = aim only · RT = fire · A in combat = dash · X = interact · B in combat = Blood Flask · LB in combat = Hellfire Flask.
 - Keyboard: arrows / WASD = navigate (arrow keys in combat aim only, they never fire) · Enter / Space = confirm · Esc = back / pause · I = inventory · P = pause · E / Q = next / previous tab in overlays · Space = dash · Q = Blood Flask · F = Hellfire Flask.
-- Button hints adapt to the device used last (`body.using-gamepad` hides keyboard caps and shows gamepad caps).
+- Button hints follow the active device (`body.using-gamepad` hides keyboard caps and shows gamepad caps). A gamepad that is connected when the game boots (or plugged in later) becomes active immediately, so prompts show gamepad glyphs right away; any key press or mouse movement switches them back to keyboard glyphs.
+- Roguelike roster: moving focus **or hovering with the mouse** over a Heel previews it in the detail box without committing the selection; leaving the roster (START / BACK) snaps the box back to the committed Heel. Confirming a Heel commits it and moves focus to START. On the roster grid, Right on the last column always goes to START (never BACK), and BACK is reached from START with Up (Down returns to START). The preview header already shows name + title, so the detail box below omits the duplicate heading.
 - Opening an overlay places focus on something useful immediately: the active tab (or the first attribute `+` when points are waiting; or the first bag `EQUIP` in the inventory tab).
 
 ### 1.6 Feedback

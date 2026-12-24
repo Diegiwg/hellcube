@@ -1,4 +1,4 @@
-import { Attrs, BuildStats, Equipment, MAX_LEVEL, Mods, ATTRS } from "./types";
+import { Attrs, BuildStats, Equipment, Item, MAX_LEVEL, Mods, ATTRS } from "./types";
 import { getCharacter, getTrait } from "./data/characters";
 import { addMods } from "./data/items";
 import { clamp } from "../engine/math";
@@ -9,9 +9,11 @@ export interface BuildInput {
   baseAttrs: Attrs;
   level: number;
   equipment: Equipment;
+  /** Roguelike only: items stacked permanently onto the Heel during the run. */
+  relics?: Item[];
 }
 
-export function collectMods(input: Pick<BuildInput, "characterId" | "traits" | "equipment">): Mods {
+export function collectMods(input: Pick<BuildInput, "characterId" | "traits" | "equipment" | "relics">): Mods {
   const mods: Mods = {};
   const ch = getCharacter(input.characterId);
   addMods(mods, ch.mods);
@@ -22,6 +24,9 @@ export function collectMods(input: Pick<BuildInput, "characterId" | "traits" | "
   for (const slot of ["weapon", "armor", "trinket"] as const) {
     const it = input.equipment[slot];
     if (it) addMods(mods, it.mods);
+  }
+  if (input.relics) {
+    for (const it of input.relics) addMods(mods, it.mods);
   }
   return mods;
 }

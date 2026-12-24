@@ -69,7 +69,8 @@ export function generateActMap(act: number, rng: Rng): ActMap {
       continue;
     }
     let lanes: number[];
-    if (r === 0) lanes = [0, 1, 2];
+    // Every run starts on the single centre node at the bottom of the map.
+    if (r === 0) lanes = [1];
     else if (r === 1) lanes = rng.chance(0.6) ? [0, 1, 2] : rng.pick([[0, 1], [1, 2]]);
     else {
       const three = rng.chance(0.45);

@@ -22,6 +22,13 @@ export interface GeneratedManifest {
   generator: string;
   shells: Record<string, { file: string; cubes: number; bytes: number; act: number; layout: string }>;
   icons: { file: string; models: number; boxes: number; bytes: number };
+  audio: {
+    file: string;
+    count: number;
+    bytes: number;
+    codec: string;
+    assets: Record<string, { kind: string; loop: boolean; gain: number; codec: number; bytes: number }>;
+  } | null;
 }
 
 /** HCVX v1: magic "HCVX", u16 version, u16 modelCount, directory, 16-byte quantized boxes. */
@@ -84,6 +91,7 @@ export async function generateAssets(outDir: string): Promise<GeneratedManifest>
     generator: GENERATOR,
     shells: {},
     icons: { file: "icons.hcvx", models: 0, boxes: 0, bytes: 0 },
+    audio: null,
   };
 
   // 1) Arena shells: one binary per act × layout.

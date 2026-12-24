@@ -2,7 +2,7 @@
 
 **A cube-built bullet-hell roguelike for the browser.** Descend through three circles of Hell, dodge walls of glowing cube bullets, turn demons into confetti, hoard questionable loot, and die a lot. Then come back stronger.
 
-Everything you see is assembled from cubes at runtime (WebGL2) and every sound is synthesized live (WebAudio) — there are **zero image or audio assets**.
+Everything you see in combat is assembled from cubes (WebGL2). Static arena shells, item icons, UI art thumbnails and the audio pack are baked at build time into compact binaries (`dist/assets/`), while the game keeps procedural fallbacks for anything missing — no hand-made sprites or recordings are required.
 
 > **18+ mature content:** gore, blood, profanity and dark humour. No explicit sexual content.
 
@@ -12,7 +12,7 @@ Everything you see is assembled from cubes at runtime (WebGL2) and every sound i
 
 - **Two modes**
   - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, spend attribute points in The Block, unlock later circles, and raise **Torment** after every victory for extra difficulty.
-  - **Roguelike Run** — pick a Heel, start at level 1, no meta progression, clear all three circles or lose everything.
+  - **Roguelike Run** — pick a Heel, no meta progression, **no XP, no levels and no bag**: every item you take immediately changes your Heel for that run (weapons replace your gun, armor and trinkets stack permanently). Clear all three circles or lose everything.
 - **6 playable Heels**, each with a passive, a palette and a **unique signature weapon** that defines how they build:
 
 | Heel | Passive | Signature weapon & perk |
@@ -31,10 +31,10 @@ Everything you see is assembled from cubes at runtime (WebGL2) and every sound i
 - **Enemies & bosses** — Pit Grunt, Bile Spitter, Meat Brute, Hex Wisp, elite modifiers (Frenzied, Armored, Volatile, Giant) and three multi-phase bullet-hell bosses with adds, spirals, gap rings, aimed fans, charges and wall slams.
 - **Smart(er) enemies** — grid flow-field pathfinding around walls and pillars, line-of-sight checks (shooting and auto-aim never work through walls), and a **squad command system**: bosses, brutes and elites command lower-ranked enemies with orders like RUSH, FLANK, HOLD, CIRCLE, SPREAD and REGROUP (visible as a diamond over the commander and coloured pips over squad members).
 - **Performance-minded** — object pools for bullets, shots, particles, floating texts, pickups and enemies; static room geometry loaded from baked binary files; single reusable model transform context; preallocated navigation grid; HUD updated in place. Includes a toggleable **Performance Overlay**.
-- **Build-time cube asset pipeline** — during `bun run build` the static arena shells (21 files, one per act × layout, ~26k cubes) and the item icon voxel models (23 models, 161 boxes) are generated and saved as compact binaries in `dist/assets/` (`*.hcshell`, `icons.hcvx`, `manifest.json`). The browser loads them at boot and feeds the cube instances straight to the GPU; if the pack is missing the game falls back to runtime generation. Formats & tooling: [`docs/ASSET_FORMAT.md`](docs/ASSET_FORMAT.md).
+- **Build-time asset pipeline** — during `bun run build` the static arena shells (21 files, one per act × layout, ~26k cubes), item icon voxel models (23 models, 161 boxes), UI art thumbnails (from `docs/reference/`) and the audio pack (`audio-src/*` → `audio.hcaud`, HCAU v1) are generated and saved as compact binaries in `dist/assets/`. The browser loads them at boot; if any asset is missing the game falls back to runtime generation / procedural synth. Formats & tooling: [`docs/ASSET_FORMAT.md`](docs/ASSET_FORMAT.md), [`docs/AUDIO_PROMPTS.md`](docs/AUDIO_PROMPTS.md).
 - **Loot** — 6 signature Heel weapons (plus legacy bases usable via dev tools), 4 armors, 6 trinkets, 2 consumables, 5 rarities (Common → Cursed), item levels, random affixes, procedural names, selling, markets, treasure caches and bonfires (heal or permanently temper your weapon).
-- **Branching act maps** — 8 depths per act with battles, elites, markets, bonfires, caches and the Warden; three lanes of choices generated per run.
-- **Game feel** — hit-stop, screen shake (toggleable), knockback, critical hits, floating damage numbers, blood decals, gibs, dash afterimages, HDR bloom, procedural SFX and a dark pulsing synth soundtrack.
+- **Branching act maps** — 8 depths per act with battles, elites, markets, bonfires, caches and the Warden; every run starts on the single centre node and branches upward. Battle and elite rooms are **timed survival onslaughts**: true hordes (50–140+ enemies on screen at once, with ranged bullet patterns layered on top) never stop spawning until the clock hits 0:00, then the remaining pack is purged and the gate opens. Boss rooms stay kill-the-Warden.
+- **Game feel** — hit-stop, screen shake (toggleable), knockback, critical hits, floating damage numbers, blood decals, gibs, dash afterimages, HDR bloom, baked SFX/music pack (4 looping tracks + 24 SFX, with a procedural WebAudio fallback) and a dark pulsing soundtrack.
 - **Input** — keyboard + mouse and gamepad (standard mapping), with full UI navigation on both, plus **Auto Shoot** and **Aim Assist** options that can be disabled for fully manual aim + fire.
 - **In-game dev console** — freeze, frame stepping, timescale, god mode, spawning, item generation, jumping into rooms and more (see below).
 - **Persistence** — campaign and settings are saved in `localStorage`.
@@ -53,8 +53,9 @@ bun run dev        # dev server with rebuild + live reload (default http://local
 Other scripts:
 
 ```bash
-bun run build      # production build into dist/ (bundle + static files + baked binary assets)
+bun run build      # production build into dist/ (bundle + static files + baked assets/audio/art)
 bun run assets     # regenerate dist/assets only and print the cube/byte table
+bun run audio      # compile audio-src/* into dist/assets/audio.hcaud and print the asset table
 bun run preview    # serve dist/ locally (default http://localhost:4173)
 bun run typecheck  # tsc --noEmit
 bun run test       # build + headless-Chrome smoke test (needs python3 + playwright + chrome)
@@ -74,7 +75,7 @@ The build output in `dist/` is a completely static site (`index.html`, `bundle.j
 | Dash (i-frames) | `Space` / `Shift` | `A` |
 | Blood Flask (heal 35%) | `Q` | `B` |
 | Hellfire Flask (AoE + clears bullets) | `F` | `LB` |
-| Inventory overlay | `I` | `Y` |
+| Character overlay (`I` opens Inventory in campaign, Character in roguelike) | `I` | `Y` |
 | Pause overlay (Character tab) | `Esc` / `P` | `Start` |
 | Menus | Arrows / `WASD` + `Enter` / `Space`, `Esc` back | D-pad / left stick + `A`, `B` back |
 | Overlay tabs | `E` next / `Q` previous | `RB` or `RT` next · `LB` or `LT` previous |
@@ -86,16 +87,16 @@ The build output in `dist/` is a completely static site (`index.html`, `bundle.j
 - **Aim Assist (default ON):** softly bends your aim toward nearby enemies. Turn it OFF for raw aim.
 - With **both OFF** the game is fully manual: right stick aims, RT fires, mouse aims, LMB fires.
 
-**Gamepad notes:** browsers only expose the Gamepad API after the page has received a click or key press — click the page once, then press any button on the pad. The Options screen shows whether a gamepad is detected. UI focus follows the device you used last and only shows the gold focus ring for keyboard/gamepad navigation.
+**Gamepad notes:** browsers only expose the Gamepad API after the page has received a click or key press — click the page once, then press any button on the pad. The Options screen shows whether a gamepad is detected. As soon as a gamepad is detected/connected the button prompts and controls switch to gamepad glyphs; pressing a key or moving the mouse switches them back. UI focus only shows the gold focus ring for keyboard/gamepad navigation.
 
 ---
 
 ## How a run works
 
-1. **Map** — each act is a branching map of 8 depths. Available nodes pulse; pick your route.
-2. **Combat** — waves spawn (telegraphed by red squares). Clear all waves, then step into the cyan portal.
-3. **Reward** — pick 1 of 3 items (or skip for extra Ash). Rarity goes Common → Uncommon → Rare → Epic → Cursed; Cursed items are stronger but carry a drawback.
-4. **Market** — buy gear and flasks, sell from your bag, soak in a Blood Bath (40% HP heal, once per market).
+1. **Map** — each act is a branching map of 8 depths. Every run starts at the single centre node; available nodes pulse, pick your route.
+2. **Combat** — battle and elite rooms are **SURVIVE** onslaughts: horde packs keep spawning (telegraphed by red squares), filling the arena with dozens to 140+ enemies and layered bullet patterns, until the timer reaches 0:00. Then the rest of the pack is purged and the cyan portal opens. Boss rooms are kill-the-Warden instead.
+3. **Reward** — pick 1 of 3 items (or skip for extra Ash). Rarity goes Common → Uncommon → Rare → Epic → Cursed; Cursed items are stronger but carry a drawback. Campaign: items go to your bag. Roguelike: items apply immediately — weapons replace your gun, armor/trinkets stack permanently on your Heel.
+4. **Market** — buy gear and flasks, soak in a Blood Bath (40% HP heal, once per market). Campaign also sells from your bag; in roguelike purchases modify your Heel right away and there is nothing to sell.
 5. **Bonfire** — heal 45% HP or permanently give your equipped weapon +8% damage.
 6. **Boss** — every act ends with a three-phase Warden. Clearing it advances to the next circle and heals 25% HP.
 7. **Death** — Campaign: you keep gear, levels, stash and 80% of your carried Ash. Roguelike: run over.
@@ -116,7 +117,8 @@ Press `F2` or `` ` `` anywhere (except while typing in another field). Type `hel
 | `speed <x>` | Simulation speed multiplier (0.05–8) |
 | `god [on\|off]` | Invulnerability |
 | `heal` · `hurt <n>` | Heal to full / take damage |
-| `kill` · `clear` · `wave` · `bullets` | Kill all enemies / instantly clear room / skip wave / clear enemy bullets |
+| `kill` · `clear` · `wave` · `bullets` | Kill all enemies / instantly clear room / finish the survival timer / clear enemy bullets |
+| `timer <seconds>` | Set the remaining survival time in a survival room |
 | `spawn <grunt\|spitter\|brute\|wisp\|boss> [elite]` | Spawn an enemy |
 | `dmg <n>` | Damage all enemies |
 | `ash <n>` · `xp <n>` · `level [n]` · `points <n>` | Progression shortcuts |
@@ -130,7 +132,8 @@ Press `F2` or `` ` `` anywhere (except while typing in another field). Type `hel
 | `nextact` · `win` · `die` | Skip to the next act / force victory / force death |
 | `tp <x> <z>` | Teleport the player |
 | `perf [on\|off\|toggle\|reset]` | Toggle the performance overlay / print a perf snapshot / reset its window |
-| `assets` | Show the baked binary asset pack status (shells, icon models, current shell source) |
+| `assets` | Show the baked binary asset pack status (shells, icon models, audio pack, current shell source) |
+| `audio` | Show audio pipeline status (baked pack vs procedural synth, decoded buffers, current music track) |
 | `state` | Print current state |
 
 Signature weapon ids: `hellnail`, `meatgrinder`, `whisk`, `sermon`, `deadweight`, `bonepicker`. Legacy weapon ids: `nailgun`, `scattergun`, `repeater`, `handcannon`, `hexorb`. Gear ids: `plate`, `leather`, `harness`, `rags`, `sigil`, `fang`, `coin`, `heart`, `feather`, `die`. Rarities: `common`, `uncommon`, `rare`, `epic`, `cursed`.
@@ -195,7 +198,8 @@ Commanders show a floating diamond in the order colour (gold when idle), squad m
 hellcube/
 ├─ index.html                 static shell
 ├─ public/                    favicon + self-hosted fonts (Bungee, Rubik)
-├─ scripts/                   build.ts, dev.ts (live reload), serve.ts, gen-assets.ts (binary asset baker)
+├─ scripts/                   build.ts, dev.ts (live reload), serve.ts, gen-assets.ts (cube baker), compile-audio.ts (HCAU baker), gen-art.ts (UI thumbnails)
+├─ audio-src/                 generated/recorded audio sources (music_*.ogg, *.wav) baked into audio.hcaud
 ├─ src/
 │  ├─ main.ts                 boot + WebGL2 error fallback
 │  ├─ app.ts                  state machine, input routing, focus/navigation, dev commands, screens orchestration
@@ -206,13 +210,14 @@ hellcube/
 │  │  ├─ cubesink.ts          CubeSink interface (renderer or build-time recorder)
 │  │  ├─ perf.ts              PerfMeter: frame-time ring buffer, 1%/0.1% lows, CPU segment EMAs
 │  │  ├─ input.ts             keyboard, mouse, gamepad (polling, edges, nav repeat, rumble)
-│  │  ├─ audio.ts             procedural SFX + scheduled synth soundtrack
+│  │  ├─ audio.ts             baked pack playback (HCAU buffers) + procedural SFX/synth fallback
+│  │  ├─ audioPack.ts         HCAU v1 binary decoder
 │  │  ├─ math.ts / rng.ts / color.ts
 │  ├─ game/
 │  │  ├─ types.ts             shared types, rarities, mods, creation constants
 │  │  ├─ data/characters.ts   roster, traits, creation rules
 │  │  ├─ data/items.ts        weapon/gear bases, affixes, generation, pricing
-│  │  ├─ data/acts.ts         acts, palettes, bosses, enemies, room modifiers, wave generation
+│  │  ├─ data/acts.ts         acts, palettes, bosses, enemies, room modifiers, survival pacing + spawn packs
 │  │  ├─ stats.ts             derived stat formulas, XP curve
 │  │  ├─ campaign.ts          campaign save/load, settings
 │  │  ├─ run.ts               run state, inventory ops, rewards, shops, campaign sync
@@ -224,7 +229,8 @@ hellcube/
 │  │  ├─ arena.ts             combat simulation (player, enemies, squads, bosses, bullets, hazards, pools)
 │  │  ├─ models.ts            all cube models, static arena shell, dynamic dressing, VFX drawing
 │  ├─ gamedata/
-│  │  └─ icon-models.ts       voxel box models for item icons (build-time source for icons.hcvx)
+│  │  ├─ icon-models.ts       voxel box models for item icons (build-time source for icons.hcvx)
+│  │  └─ audio.ts             audio asset manifest (4 music tracks + 24 SFX), HCAU constants, gains
 │  ├─ ui/
 │  │  ├─ screens.ts           HTML templates for every screen/overlay
 │  │  ├─ hud.ts               combat HUD + floating numbers + enemy bars
@@ -234,19 +240,21 @@ hellcube/
 ├─ tests/smoke.py             headless-Chrome end-to-end smoke test (fake gamepad included)
 └─ docs/
    ├─ ART_PROMPTS.md          one-prompt-per-image AI art direction pack (characters, enemies, bosses, items, arenas, VFX)
+   ├─ AUDIO_PROMPTS.md        music/SFX direction + one prompt per asset + how to compile audio-src/
    ├─ UI_UX.md                UI/UX rules, player flows and UI mockup prompts
-   ├─ ASSET_FORMAT.md         build-time cube asset pipeline + binary format specs (HCSH, HCVX, manifest)
-   └─ reference/              approved AI reference art (15 images + contact sheet + index README)
+   ├─ ASSET_FORMAT.md         build-time asset pipeline + binary format specs (HCSH, HCVX, HCAU, manifest)
+   └─ reference/              approved AI reference art (44 images + contact sheet + index README)
 ```
 
 ---
 
 ## Art & audio pipeline
 
-- **In-game art:** every character, enemy, boss, weapon, item, pickup, portal, torch, tile, wall, blood decal and UI icon is drawn from cubes (`src/game/models.ts` for 3D, `src/ui/icons.ts` for 2D isometric icons). No textures are loaded. Static arena shells and icon voxel models are baked to binary at build time (`docs/ASSET_FORMAT.md`); animated entity rigs, VFX and arena dressing stay runtime-generated.
-- **Reference art:** `docs/ART_PROMPTS.md` contains a coherent prompt pack (one prompt = one image) to generate mood boards and key art with an image AI. It also explains the trade-offs of switching to raster spritesheets. Approved generations live in `docs/reference/` (with `_contact-sheet.jpg` and an index README) — currently **33 images**: key art (KEY-01…03), arenas (ARENA-01…06), the six Heels (CHAR-01…06), enemies (ENE-01…05), the three bosses (BOSS-01…03), plus weapon, armor, trinket and consumable sheets (numbered PNGs and cleaner `Duck-ai-image-*.jpeg` variants). Still to generate: VFX (VFX-01…06), story vignettes (STORY-01…03) and UI mockups (UI-01…14).
-- **UI/UX:** `docs/UI_UX.md` documents the interface rules (no flashing, fixed-size modals, focus and navigation, gamepad tab switching), the player flows and UI mockup prompts.
-- **Audio:** `src/engine/audio.ts` synthesizes all SFX and a looping dark synth groove with WebAudio. Volume and mute live in Options.
+- **In-game art:** every character, enemy, boss, weapon, item, pickup, portal, torch, tile, wall, blood decal and combat icon is drawn from cubes (`src/game/models.ts` for 3D, `src/ui/icons.ts` for 2D isometric icons). Static arena shells and icon voxel models are baked to binary at build time (`docs/ASSET_FORMAT.md`); animated entity rigs, VFX and arena dressing stay runtime-generated.
+- **UI art from reference images:** `scripts/gen-art.ts` optimizes the approved reference art in `docs/reference/` into small JPEG thumbnails in `dist/assets/art/` — Heel portraits in the roster/HUD/hub, act cards, the merchant, end screens, title banner and How-to-Play banner. Missing images silently fall back to the voxel icons/gradients.
+- **Reference art:** `docs/ART_PROMPTS.md` contains a coherent prompt pack (one prompt = one image) to generate mood boards and key art with an image AI. It also explains the trade-offs of switching to raster spritesheets. Approved generations live in `docs/reference/` (with `_contact-sheet.jpg` and an index README) — currently **44 images**: key art (KEY-01…03), arenas (ARENA-01…06), the six Heels (CHAR-01…06), enemies (ENE-01…05), the three bosses (BOSS-01…03), weapon/armor/trinket/consumable sheets, VFX (VFX-01…06) and story vignettes (STORY-01…03). Still to generate: UI mockups (UI-01…14).
+- **UI/UX:** `docs/UI_UX.md` documents the interface rules (no flashing, fixed-size modals, focus and navigation, live roster previews, gamepad prompt switching), the player flows and UI mockup prompts.
+- **Audio:** `audio-src/` holds the 4 looping music tracks + 24 SFX; `scripts/compile-audio.ts` (`bun run audio` / `bun run build`) transcodes them with ffmpeg and packs `dist/assets/audio.hcaud` (HCAU v1). At runtime `src/engine/audio.ts` plays the baked buffers (music crossfades per screen: title/hub/combat/boss) and only falls back to the procedural WebAudio synth for assets missing from the pack. Prompts for every asset are in `docs/AUDIO_PROMPTS.md`; volume and mute live in Options.
 
 ---
 

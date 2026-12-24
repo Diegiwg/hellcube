@@ -55,6 +55,8 @@ export interface RunState {
   ash: number;
   inventory: Inventory;
   equipment: Equipment;
+  /** Roguelike only: armor/trinket items stacked permanently onto the Heel (no bag in roguelike). */
+  relics: Item[];
   act: number;
   /** 1-based depth of the current (or next) node inside the act. */
   depth: number;
@@ -92,11 +94,13 @@ export function runMaxHp(run: RunState): number {
     baseAttrs: run.baseAttrs,
     level: run.level,
     equipment: run.equipment,
+    relics: run.relics,
   }).maxHp;
 }
 
 function baseRunFields(): Omit<RunState, "mode" | "heroName" | "seed" | "rng" | "characterId" | "traits" | "baseAttrs" | "level" | "xp" | "attrPoints" | "ash" | "inventory" | "equipment" | "act" | "depth" | "map" | "current" | "available" | "nodeType" | "hp" | "torment" | "startedAct"> {
   return {
+    relics: [],
     roomModifier: null,
     secondWindUsed: false,
     stats: { kills: 0, rooms: 0, time: 0, ashEarned: 0, damageDealt: 0 },
@@ -319,6 +323,30 @@ export function skipRewardAsh(run: RunState): number {
   return 10 + run.depth * 2 + run.act * 3;
 }
 
+/**
+ * Roguelike items are not stored in a bag: weapons replace the equipped gun, armor and trinkets
+ * stack permanently on the Heel for the rest of the run.
+ */
+export function applyRoguelikeItem(run: RunState, item: Item): { note: string; kind: "weapon" | "stack" } {
+  const before = runMaxHp(run);
+  let note: string;
+  let kind: "weapon" | "stack";
+  if (item.slot === "weapon") {
+    const prev = run.equipment.weapon;
+    run.equipment.weapon = item;
+    note = `${item.name} equipped${prev ? ` — ${prev.name} retired` : ""}.`;
+    kind = "weapon";
+  } else {
+    run.relics.push(item);
+    note = `${item.name} stacks onto ${runCharacter(run).name} for the rest of the run.`;
+    kind = "stack";
+  }
+  const after = runMaxHp(run);
+  if (after > before) run.hp = Math.min(after, run.hp + (after - before));
+  else run.hp = Math.min(after, run.hp);
+  return { note, kind };
+}
+
 /** Applies a reward choice. Pass null to skip (grants skipAsh). */
 export function claimReward(run: RunState, item: Item | null): { ashGained: number; note: string } {
   const offer = run.pendingReward;
@@ -326,12 +354,17 @@ export function claimReward(run: RunState, item: Item | null): { ashGained: numb
   let ashGained = 0;
   let note = "";
   if (item) {
-    const result = addItem(run, item);
     ashGained += offer.ash;
-    if (result === "sold") {
-      const sold = sellPrice(item);
-      ashGained += sold;
-      note = `Bag full — ${item.name} was auto-sold for ${sold} Ash.`;
+    if (run.mode === "roguelike") {
+      // No bag in roguelike: the item immediately modifies the Heel.
+      note = applyRoguelikeItem(run, item).note;
+    } else {
+      const result = addItem(run, item);
+      if (result === "sold") {
+        const sold = sellPrice(item);
+        ashGained += sold;
+        note = `Bag full — ${item.name} was auto-sold for ${sold} Ash.`;
+      }
     }
     if (offer.consumable) {
       addConsumable(run.inventory, offer.consumable, 1);

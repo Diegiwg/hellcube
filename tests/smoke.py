@@ -123,12 +123,19 @@ def main():
             check("boot: no console/page errors", len(errors) == 0, "; ".join(errors[:3]))
             check("title: no dev-ish footer text", "keyboard + mouse" not in page.inner_text("#ui").lower())
             check("fake gamepad detected", ev("__HC__.input.gamepadConnected") is True)
+            check("prompts: connected gamepad is detected at boot and swaps prompts to gamepad buttons", wait_until(lambda: ev("document.body.classList.contains('using-gamepad')") and ev("__HC__.input.device") == "gamepad"))
             check("assets: binary pack loaded (21 arena shells + icon voxel models)", ev("__HC__.assets.shellsLoaded") == 21 and ev("__HC__.assets.iconsBinary") is True, ev("__HC__.assets.summary"))
+            audio_pack = ev("__HC__.assets.manifest?.audio?.count ?? 0")
+            check("audio: baked pack loaded from manifest (28 assets)", audio_pack == 28 and ev("__HC__.assets.audioPack.length") == 28 and "audio=28 baked" in ev("__HC__.assets.summary"), ev("__HC__.assets.summary"))
+            check("audio: dev status reports pack + track", "audio mode=" in dev("audio") and "track=title" in dev("audio"), dev("audio"))
 
             # ---------- B. keyboard menu navigation ----------
             check("kbd: initial focus on first menu item", wait_until(lambda: focused() == "menu-new"))
             key("ArrowDown")
             check("kbd: down -> ROGUELIKE RUN", wait_until(lambda: focused() == "menu-roguelike"))
+            check("prompts: keyboard input swaps prompts back to keyboard keys", wait_until(lambda: not ev("document.body.classList.contains('using-gamepad')")))
+            check("audio: first input unlocks context and decodes all 28 baked buffers", wait_until(lambda: ev("__HC__.audio.status().mode") == "pack" and ev("__HC__.audio.status().decoded") == 28, 8), str(ev("__HC__.audio.status()")))
+            check("audio: title music uses the baked looping buffer", wait_until(lambda: ev("__HC__.audio.status().bufferMusic") == "music_title", 4), str(ev("__HC__.audio.status()")))
             key("ArrowDown")
             check("kbd: down -> HOW TO PLAY", wait_until(lambda: focused() == "menu-howto"))
             key("ArrowRight")
@@ -205,28 +212,41 @@ def main():
             click('[data-action="hub-tab"][data-arg="expedition"]')
             click('[data-action="hub-descend"]')
             check("map: campaign run starts", wait_until(lambda: screen() == "map" and ev("__HC__.run?.mode") == "campaign"))
+            check("map: every run starts at the single centre node", ev("__HC__.run.available.length") == 1 and ev("__HC__.run.available[0]") == "n_0_1" and page.locator(".map-node.available").count() == 1 and page.locator(".map-node.available").get_attribute("data-arg") == "n_0_1" and page.locator(".map-node.available").evaluate("el => el.style.left") == "50%")
             check("map: focus lands on an available node", wait_until(lambda: (focused() or "").startswith("node-")))
+            # gamepad use swaps button prompts on the map screen, keyboard swaps them back
+            press_btn(5)
+            check("prompts: gamepad activity shows gamepad glyphs on buttons", wait_until(lambda: ev("document.body.classList.contains('using-gamepad')")) and page.eval_on_selector(".map-btn .btn-keys kbd:not(.gp)", "el => getComputedStyle(el).display") == "none" and page.eval_on_selector(".map-btn .btn-keys kbd.gp", "el => getComputedStyle(el).display") != "none")
+            key("ArrowUp")
+            check("prompts: keyboard activity shows keyboard glyphs on buttons", wait_until(lambda: not ev("document.body.classList.contains('using-gamepad')")) and page.eval_on_selector(".map-btn .btn-keys kbd:not(.gp)", "el => getComputedStyle(el).display") != "none" and page.eval_on_selector(".map-btn .btn-keys kbd.gp", "el => getComputedStyle(el).display") == "none")
             nid = ev("__HC__.run.available[0]")
             click(f'[data-action="enter-node"][data-arg="{nid}"]')
             check("combat: arena created", wait_until(lambda: screen() == "combat" and ev("__HC__.arena !== null")))
             check("assets: arena static shell comes from the baked binary file", wait_until(lambda: ev("__HC__.arena?.shellSource") == "binary"))
             dev("tick 140")
-            check("combat: wave spawned", ev("__HC__.arena.enemies.length") > 0 and ev("__HC__.arena.phase") == "fighting")
+            check("combat: survival room starts and spawns a pack", ev("__HC__.arena.enemies.length") > 0 and ev("__HC__.arena.phase") == "fighting" and ev("__HC__.arena.survival") is True)
+            check("combat: survival HUD shows a countdown", "SURVIVE " in ev("__HC__.arena.roomLabel") and ev("__HC__.arena.survivalInfo.timeLeft") > 0)
             dev("god on")
             dev("freeze off")
             time.sleep(0.9)
             check("combat: auto-shoot fires without input", ev("__HC__.arena.player.firing") is True)
             dev("tick 1")  # freeze again for deterministic clearing
-            dev("dmg 100000")
-            dev("tick 10")
-            waves = ev("__HC__.arena.waveInfo.total")
-            for _ in range(waves):
-                if ev("__HC__.arena.phase") == "cleared":
-                    break
-                dev("tick 200")
-                dev("dmg 100000")
-                dev("tick 12")
-            check("combat: all waves cleared, portal opens", ev("__HC__.arena.phase") == "cleared" and ev("__HC__.arena.portal.active") is True)
+            # Survival rooms never stop spawning: kill everything and more packs arrive.
+            wiped = page.evaluate("""() => {
+              const a = __HC__.arena;
+              for (const e of a.enemies) { if (e.state === 'spawning') { e.state = 'idle'; e.spawnT = 0; } }
+              a.devDamageAll(1e9);
+              a.spawnTimer = Math.max(a.spawnTimer, 0.6);
+              __HC__.devExec('tick 2');
+              return { phase: a.phase, alive: a.enemies.length, timeLeft: a.timeLeft };
+            }""")
+            check("combat: killing every enemy does not clear the room", wiped["phase"] == "fighting" and wiped["alive"] == 0 and wiped["timeLeft"] > 0, str(wiped))
+            dev("tick 420")
+            check("combat: enemies keep spawning after a wipe", ev("__HC__.arena.phase") == "fighting" and ev("__HC__.arena.enemies.length") > 0)
+            # Fast-forward the survival timer: the remaining pack is purged and the portal opens.
+            ev("__HC__.arena.devSetTimer(0.05)")
+            dev("tick 4")
+            check("combat: timer end purges enemies and opens portal", ev("__HC__.arena.phase") == "cleared" and ev("__HC__.arena.portal.active") is True and ev("__HC__.arena.enemies.length") == 0)
             dev("tp 0 -5.2")
             dev("tick 50")
             check("reward: portal leads to reward screen", wait_until(lambda: screen() == "reward"))
@@ -333,7 +353,7 @@ def main():
             dev("tick 100")
             los = page.evaluate("""() => {
               const a = __HC__.arena; __HC__.devExec('freeze on');
-              a.enemies.length = 0; a.waves.length = 0; a.waveIndex = 0;
+              a.enemies.length = 0; a.spawnTimer = 1e9; a.timeLeft = 999;
               const gp = GP_IDLE_JS;
               a.obstacles.length = 0; a.obstacles.push({x: 0, z: 0, hx: 0.55, hz: 2.5, h: 1.4, kind: 'block', seed: 1});
               a.nav.setObstacles(a.obstacles); a.shellData = null;
@@ -349,6 +369,44 @@ def main():
               return { blockedFiring, visibleFiring, visibleAim };
             }""".replace("GP_IDLE_JS", GP_IDLE))
             check("ai: auto-aim ignores enemies hidden behind walls", los["blockedFiring"] is False and los["visibleFiring"] is True and abs(los["visibleAim"]) < 0.1, str(los))
+            wallfire = page.evaluate("""() => {
+              const a = __HC__.arena; const gp = GP_IDLE_JS;
+              a.enemies.length = 0; a.spawnTimer = 1e9; a.timeLeft = 999; a.obstacles.length = 0; a.shots.length = 0;
+              a.obstacles.push({x: 0, z: 0, hx: 0.55, hz: 2.5, h: 1.4, kind: 'block', seed: 1});
+              a.nav.setObstacles(a.obstacles); a.shellData = null;
+              a.player.x = -1.1; a.player.z = 0; a.player.vx = 0; a.player.vz = 0; a.player.aimX = 1; a.player.aimZ = 0; a.player.aimYaw = Math.PI / 2;
+              const g = a.spawnEnemy('grunt', 1.1, 0, {}); g.state = 'idle'; g.spawnT = 0; g.speed = 0;
+              a.autoShoot = true; a.aimAssist = false;
+              a.player.fireCd = 0;
+              const mouseAim = Object.assign({}, gp, { device: 'kbm', aimMode: 'mouse', aimActive: true, fireHeld: false });
+              a.update(1/60, mouseAim, { x: 0, z: 0 });
+              const heldFire = a.player.firing;
+              a.player.fireCd = 0;
+              let fired = 0; const origShoot = a.shoot.bind(a); a.shoot = () => { fired++; origShoot(); };
+              const mouseFire = Object.assign({}, gp, { device: 'kbm', aimMode: 'mouse', aimActive: true, fireHeld: true });
+              a.update(1/60, mouseFire, { x: 0, z: 0 });
+              const manualFire = a.player.firing;
+              return { heldFire, manualFire, fired, wallEnemyHp: g.hp, wallEnemyMax: g.maxHp };
+            }""".replace("GP_IDLE_JS", GP_IDLE))
+            check("ai: auto-shoot holds fire when aiming into a wall, manual LMB still fires", wallfire["heldFire"] is False and wallfire["manualFire"] is True and wallfire["fired"] > 0 and wallfire["wallEnemyHp"] == wallfire["wallEnemyMax"], str(wallfire))
+            pressed = page.evaluate("""() => {
+              const a = __HC__.arena;
+              a.enemies.length = 0; a.obstacles.length = 0;
+              a.obstacles.push({x: -4.7, z: 0, hx: 0.55, hz: 1.9, h: 1.45, kind: 'block', seed: 1});
+              a.nav.setObstacles(a.obstacles); a.shellData = null;
+              a.player.x = -6.5; a.player.z = 0.2; a.player.vx = 0; a.player.vz = 0;
+              const g = a.spawnEnemy('grunt', -3.25, 0.2, {}); g.state = 'idle'; g.spawnT = 0;
+              let minD = 99, frames = 0;
+              for (let i = 0; i < 900; i++) {
+                __HC__.devExec('tick 1'); frames++;
+                const e = a.enemies[0]; if (!e) break;
+                const d = Math.hypot(e.x - a.player.x, e.z - a.player.z);
+                if (d < minD) minD = d;
+                if (d < 1.25) break;
+              }
+              return { minD: +minD.toFixed(2), frames };
+            }""")
+            check("ai: enemy pressed against a wall face still paths around to the player", pressed["minD"] < 1.3, str(pressed))
             path = page.evaluate("""() => {
               const a = __HC__.arena;
               a.enemies.length = 0; a.obstacles.length = 0;
@@ -396,7 +454,7 @@ def main():
               const setup = (cid) => {
                 __HC__.devExec('kit ' + cid);
                 __HC__.devExec('god on'); __HC__.devExec('tick 10');
-                const a = __HC__.arena; a.enemies.length = 0; a.waves.length = 0; a.waveIndex = 0; a.shots.length = 0;
+                const a = __HC__.arena; a.enemies.length = 0; a.spawnTimer = 1e9; a.timeLeft = 999; a.shots.length = 0;
                 a.autoShoot = true; a.aimAssist = false; a.player.aimX = 0; a.player.aimZ = -1; a.player.aimYaw = Math.PI;
                 return a;
               };
@@ -471,6 +529,91 @@ def main():
             check("victory: final boss ends the roguelike run", wait_until(lambda: screen() == "victory"))
             click('[data-action="victory-newrun"]')
             check("victory: new run button returns to roster", wait_until(lambda: screen() == "roguelike"))
+
+            # ---------- J2. roguelike: no XP/levels, no bag; items modify the Heel directly ----------
+            check("roguelike: roster has no rules block", page.locator(".rl-rules").count() == 0)
+            check("roguelike: default selection is the first Heel and focus is on it", ev("__HC__.rlSelected") == "heel" and wait_until(lambda: focused() == "rl-heel"))
+            preview_matches_focus = "(() => { const f = document.querySelector('.focused'); if (!f || f.dataset.action !== 'rl-char') return false; return f.querySelector('.roster-name').textContent.trim().toLowerCase() === document.querySelector('#rl-preview-head .side-name').textContent.trim().toLowerCase(); })()"
+            preview_is = lambda name: page.inner_text("#rl-preview-head .side-name").strip().lower() == name
+            # hovering a Heel with the mouse previews it too; moving off the roster reverts
+            bb = page.locator('[data-action="rl-char"][data-arg="butcher"]').bounding_box()
+            page.mouse.move(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
+            frames(2)
+            check("roster: hovering a Heel with the mouse previews it (selection unchanged)", wait_until(lambda: preview_is("the butcher") and ev("__HC__.rlSelected") == "heel"))
+            page.mouse.move(6, 6)
+            frames(2)
+            check("roster: moving the mouse off the roster reverts to the preselected Heel", wait_until(lambda: preview_is("the heel") and ev("__HC__.rlSelected") == "heel"))
+            # focus previews Heels live without committing the selection; detail box has no duplicate title
+            key("ArrowDown")
+            check("roster: moving focus previews that Heel in the info box (selection unchanged)", wait_until(lambda: focused() == "rl-knife") and ev(preview_matches_focus) and preview_is("the knife") and ev("__HC__.rlSelected") == "heel" and page.locator("#rl-preview-detail .cd-head").count() == 0, f"fid={focused()}")
+            key("ArrowRight")
+            check("roster: right moves to the next roster column and previews it", wait_until(lambda: focused() == "rl-preacher") and ev(preview_matches_focus) and preview_is("the preacher") and ev("__HC__.rlSelected") == "heel", f"fid={focused()}")
+            key("ArrowRight")
+            check("roster: right on the last column goes to START (never BACK) and reverts preview", wait_until(lambda: focused() == "rl-start") and preview_is("the heel") and ev("__HC__.rlSelected") == "heel", f"fid={focused()}")
+            key("ArrowUp")
+            check("roster: BACK is reachable from START with Up", wait_until(lambda: focused() == "rl-back") and preview_is("the heel"), f"fid={focused()}")
+            key("ArrowDown")
+            check("roster: Down from BACK returns to START", wait_until(lambda: focused() == "rl-start"), f"fid={focused()}")
+            key("ArrowLeft")
+            check("roster: Left from START returns to the roster cards with live preview", wait_until(lambda: (focused() or "").startswith("rl-") and focused() not in ("rl-start", "rl-back")) and ev(preview_matches_focus) and ev("__HC__.rlSelected") == "heel", f"fid={focused()}")
+            click('[data-action="rl-char"][data-arg="preacher"]')
+            check("roster: selecting a Heel commits it and moves focus to START", wait_until(lambda: ev("__HC__.rlSelected") == "preacher" and focused() == "rl-start") and preview_is("the preacher"))
+            key("ArrowLeft")
+            check("roster: navigating back from START returns to the roster cards with live preview", wait_until(lambda: (focused() or "").startswith("rl-") and focused() not in ("rl-start", "rl-back")) and ev(preview_matches_focus) and ev("__HC__.rlSelected") == "preacher", f"fid={focused()}")
+            key("ArrowRight")
+            key("ArrowRight")
+            check("roster: right from the last column lands on START and snaps info back to the committed Heel", wait_until(lambda: focused() == "rl-start") and preview_is("the preacher"), f"fid={focused()}")
+            click('[data-action="rl-start"]')
+            check("roguelike: run starts on the map", wait_until(lambda: screen() == "map" and ev("__HC__.run?.mode") == "roguelike"))
+            check("roguelike: map has no XP bar/bag and shows CHARACTER button", page.locator(".map-side .xp-bar").count() == 0 and "Bag:" not in page.inner_text(".map-side") and "CHARACTER" in page.inner_text('[data-action="map-inventory"]'))
+            dev("room battle 1 1")
+            dev("god on")
+            dev("tick 140")
+            check("roguelike: HUD hides level/XP and shows item count", wait_until(lambda: ev("(() => { const lv = document.querySelector('.hud-level'); const xp = document.querySelector('.hud-top .xp-bar'); const it = document.querySelector('.hud-items'); return getComputedStyle(lv).display === 'none' && getComputedStyle(xp).display === 'none' && !it.hidden && /ITEMS?$/.test(it.textContent.trim()); })()")))
+            xp_kill = page.evaluate("""() => {
+              const a = __HC__.arena;
+              for (const e of a.enemies) { if (e.state === 'spawning') { e.state = 'idle'; e.spawnT = 0; } }
+              a.devDamageAll(1e9);
+              a.spawnTimer = 1e9;
+              __HC__.devExec('tick 3');
+              return { level: __HC__.run.level, xp: __HC__.run.xp, points: __HC__.run.attrPoints, kills: __HC__.run.stats.kills };
+            }""")
+            check("roguelike: kills grant no XP, no level-ups, no attribute points", xp_kill["kills"] > 0 and xp_kill["level"] == 1 and xp_kill["xp"] == 0 and xp_kill["points"] == 0, str(xp_kill))
+            key("KeyI")
+            check("roguelike: I opens the character sheet (no inventory tab)", wait_until(lambda: ev("__HC__.overlay?.tab") == "character") and page.locator('[data-action="overlay-tab"]').count() == 3 and page.locator('[data-action="overlay-tab"][data-arg="inventory"]').count() == 0)
+            check("roguelike: character sheet has no level/XP, lists items", "LEVEL " not in page.inner_text(".overlay-body") and "SIGNATURE WEAPON" in page.inner_text(".overlay-body") and "ITEMS" in page.inner_text(".overlay-body"))
+            key("Escape")
+            check("roguelike: Esc closes overlay", wait_until(lambda: ev("__HC__.overlay") is None))
+            ev("__HC__.arena.devSetTimer(0.05)")
+            dev("tick 4")
+            dev("tp 0 -5.2")
+            dev("tick 50")
+            check("roguelike: portal leads to reward screen", wait_until(lambda: screen() == "reward"))
+            check("roguelike: reward cards explain how the item changes the Heel", page.locator(".reward-cards .item-note").count() == 3 and "Bag" not in page.inner_text(".reward-screen"))
+            before_reward = ev("(() => ({ stats: JSON.stringify(__HC__.runStats()), weapon: __HC__.run.equipment.weapon?.uid, relics: __HC__.run.relics.length }))()")
+            click('[data-action="pick-reward"]')
+            check("roguelike: picking a reward returns to the map", wait_until(lambda: screen() == "map"))
+            after_reward = ev("(() => ({ stats: JSON.stringify(__HC__.runStats()), weapon: __HC__.run.equipment.weapon?.uid, relics: __HC__.run.relics.length, bag: __HC__.run.inventory.items.length, level: __HC__.run.level }))()")
+            weapon_swapped = after_reward["weapon"] != before_reward["weapon"]
+            relic_stacked = after_reward["relics"] == before_reward["relics"] + 1
+            check("roguelike: reward applies straight to the Heel (weapon replaced or relic stacked), bag stays empty", (weapon_swapped or relic_stacked) and after_reward["bag"] == 0 and after_reward["level"] == 1 and (weapon_swapped or after_reward["stats"] != before_reward["stats"]), f"before={before_reward} after={after_reward}")
+            dev("ash 500")
+            dev("node shop 2 1")
+            check("roguelike: shop opens without sell sections", wait_until(lambda: screen() == "shop") and page.locator('[data-action="shop-sell"]').count() == 0 and "SELL" not in page.inner_text(".shop-side").upper() and "YOUR HEEL" in page.inner_text(".shop-side"))
+            ash_before = ev("__HC__.run.ash")
+            before_shop = ev("(() => ({ weapon: __HC__.run.equipment.weapon?.uid, relics: __HC__.run.relics.length }))()")
+            click('[data-action="shop-buy"][data-arg="0"]')
+            after_shop = ev("(() => ({ weapon: __HC__.run.equipment.weapon?.uid, relics: __HC__.run.relics.length, bag: __HC__.run.inventory.items.length, ash: __HC__.run.ash }))()")
+            check("roguelike: buying applies the item to the Heel immediately", after_shop["ash"] < ash_before and after_shop["bag"] == 0 and (after_shop["weapon"] != before_shop["weapon"] or after_shop["relics"] == before_shop["relics"] + 1), str(after_shop))
+            click('[data-action="shop-leave"]')
+            check("roguelike: leaving shop returns to map", wait_until(lambda: screen() == "map"))
+            dev("give trinket rare")
+            click('[data-action="map-inventory"]')
+            check("roguelike: map CHARACTER button opens the sheet with stacked items", wait_until(lambda: ev("__HC__.overlay?.tab") == "character") and "SIGNATURE WEAPON" in page.inner_text(".overlay-body"))
+            relics_n = ev("__HC__.run.relics.length")
+            check("roguelike: dev give applies to the Heel and stacked items are listed", relics_n >= 1 and ev("__HC__.run.inventory.items.length") == 0 and page.locator(".overlay-body .relic-row").count() >= relics_n, f"relics={relics_n} rows={page.locator('.overlay-body .relic-row').count()}")
+            key("Escape")
+            check("roguelike: overlay closes back to map", wait_until(lambda: ev("__HC__.overlay") is None))
 
             # ---------- K. dev console toggle ----------
             ev("__HC__.devExec('goto title')")

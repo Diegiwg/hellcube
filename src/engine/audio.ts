@@ -1,3 +1,14 @@
+import { getAudioAsset, sfxAssetId, type AudioKind, type MusicTrack } from "../gamedata/audio";
+
+export interface AudioPackAsset {
+  id: string;
+  kind: AudioKind;
+  loop: boolean;
+  gain: number;
+  codec: number;
+  bytes: ArrayBuffer;
+}
+
 export type SfxName =
   | "shoot"
   | "shootHeavy"
@@ -65,6 +76,15 @@ export class AudioEngine {
   private lastPlay: Record<string, number> = {};
   settings: AudioSettings = { music: 0.5, sfx: 0.8, muted: false };
 
+  // Baked audio pack (assets/audio.hcaud): when a buffer exists for an id, it is played instead of the synth.
+  private packAssets: AudioPackAsset[] = [];
+  private packInflight = new Set<string>();
+  private buffers = new Map<string, AudioBuffer>();
+  private packTotal = 0;
+  private packDecoded = 0;
+  private musicTrack: MusicTrack = "title";
+  private bufferMusic: { source: AudioBufferSourceNode; gain: GainNode; id: string } | null = null;
+
   /** Must be called from a user gesture (click, key or gamepad button). */
   unlock(): void {
     if (!this.ctx) {
@@ -89,7 +109,143 @@ export class AudioEngine {
       }
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
-    if (this.musicWanted) this.ensureMusicTimer();
+    this.decodePack();
+    if (this.musicWanted) this.syncMusic();
+  }
+
+  // -------------------------------------------------------------------------
+  // Baked audio pack playback (HCAU v1). Assets without a baked buffer fall
+  // back to the procedural synth below, so partial packs work fine.
+  // -------------------------------------------------------------------------
+
+  /** Registers the decoded pack entries (called once at boot from src/app.ts). */
+  setAudioPack(pack: AudioPackAsset[]): void {
+    this.packAssets = pack;
+    this.packTotal = pack.length;
+    this.decodePack();
+    if (this.musicWanted) this.syncMusic();
+  }
+
+  private decodePack(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const asset of this.packAssets) {
+      if (this.buffers.has(asset.id) || this.packInflight.has(asset.id)) continue;
+      this.packInflight.add(asset.id);
+      // decodeAudioData detaches the buffer it receives, so hand it a copy.
+      ctx
+        .decodeAudioData(asset.bytes.slice(0))
+        .then((buffer) => {
+          this.buffers.set(asset.id, buffer);
+          this.packDecoded++;
+          this.packInflight.delete(asset.id);
+          if (asset.kind === "music") this.syncMusic();
+        })
+        .catch(() => {
+          // Unsupported codec or corrupt file: keep the synth fallback for this asset.
+          this.packInflight.delete(asset.id);
+        });
+    }
+  }
+
+  private playBuffer(id: string, gain: number, rate = 1): boolean {
+    const ctx = this.ctx;
+    const bus = this.sfxBus;
+    const buf = this.buffers.get(id);
+    if (!ctx || !bus || !buf) return false;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = Math.max(0.5, Math.min(2, rate));
+      const g = ctx.createGain();
+      g.gain.value = Math.max(0.0001, gain);
+      src.connect(g);
+      g.connect(bus);
+      src.start();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Switches the music track ("title" | "hub" | "combat" | "boss"). Baked loops crossfade; synth ignores it. */
+  setMusicTrack(track: MusicTrack): void {
+    if (this.musicTrack === track) return;
+    this.musicTrack = track;
+    if (this.musicWanted) this.syncMusic();
+  }
+
+  private stopBufferMusic(fade = 0.3): void {
+    const bm = this.bufferMusic;
+    const ctx = this.ctx;
+    this.bufferMusic = null;
+    if (!bm || !ctx) return;
+    try {
+      const t = ctx.currentTime;
+      bm.gain.gain.cancelScheduledValues(t);
+      bm.gain.gain.setValueAtTime(Math.max(0.0001, bm.gain.gain.value), t);
+      bm.gain.gain.linearRampToValueAtTime(0.0001, t + fade);
+      bm.source.stop(t + fade + 0.06);
+    } catch {
+      // already stopped
+    }
+  }
+
+  /** Chooses between a baked looping buffer and the procedural synth loop. */
+  private syncMusic(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.musicWanted) {
+      this.stopBufferMusic(0.25);
+      if (this.musicTimer !== null) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      return;
+    }
+    const wantId = `music_${this.musicTrack}`;
+    const buf = this.buffers.get(wantId);
+    if (buf) {
+      if (this.musicTimer !== null) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      if (this.bufferMusic && this.bufferMusic.id === wantId) return;
+      this.stopBufferMusic(0.4);
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const g = ctx.createGain();
+        const vol = getAudioAsset(wantId)?.gain ?? 0.55;
+        const t = ctx.currentTime;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(vol, t + 0.45);
+        src.connect(g);
+        if (this.musicBus) g.connect(this.musicBus);
+        src.start(t);
+        this.bufferMusic = { source: src, gain: g, id: wantId };
+      } catch {
+        this.bufferMusic = null;
+      }
+    } else {
+      // No baked loop for this track: use the procedural synth loop.
+      this.stopBufferMusic(0.2);
+      this.ensureMusicTimer();
+    }
+  }
+
+  /** Audio pipeline status for the dev console and tests. */
+  status(): { mode: "synth" | "pack" | "pack-loading"; decoded: number; total: number; track: MusicTrack; bufferMusic: string | null; baked: string[] } {
+    const mode = this.packTotal === 0 ? "synth" : this.packDecoded > 0 ? "pack" : "pack-loading";
+    return {
+      mode,
+      decoded: this.packDecoded,
+      total: this.packTotal,
+      track: this.musicTrack,
+      bufferMusic: this.bufferMusic ? this.bufferMusic.id : null,
+      baked: Array.from(this.buffers.keys()).sort(),
+    };
   }
 
   setSettings(s: Partial<AudioSettings>): void {
@@ -183,6 +339,9 @@ export class AudioEngine {
     this.lastPlay[name] = now;
     const p = opts.pitch ?? 1;
     const v = opts.vol ?? 1;
+    // Prefer the baked binary sample when available; fall back to the synth below otherwise.
+    const assetId = sfxAssetId(name);
+    if (this.playBuffer(assetId, v * (getAudioAsset(assetId)?.gain ?? 0.9), p)) return;
     switch (name) {
       case "shoot":
         this.tone(760 * p, 260 * p, 0.065, "square", 0.05 * v);
@@ -289,15 +448,13 @@ export class AudioEngine {
   startMusic(): void {
     this.musicWanted = true;
     if (!this.ctx) return;
-    this.ensureMusicTimer();
+    this.syncMusic();
   }
 
   stopMusic(): void {
     this.musicWanted = false;
-    if (this.musicTimer !== null) {
-      clearInterval(this.musicTimer);
-      this.musicTimer = null;
-    }
+    if (!this.ctx) return;
+    this.syncMusic();
   }
 
   private ensureMusicTimer(): void {

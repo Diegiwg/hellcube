@@ -1,6 +1,7 @@
 import { CubeRenderer } from "./engine/renderer";
 import { Input, FrameInput } from "./engine/input";
 import { AudioEngine, SfxName } from "./engine/audio";
+import type { MusicTrack } from "./gamedata/audio";
 import { PerfMeter } from "./engine/perf";
 import { assets } from "./engine/assets";
 import { Rng, randomSeed } from "./engine/rng";
@@ -32,7 +33,7 @@ import {
 } from "./game/data/items";
 import { FINAL_ACT, getAct, itemLevelFor } from "./game/data/acts";
 import { Campaign, Settings, createCampaign, deleteCampaign, loadCampaign, loadSettings, saveCampaign, saveSettings, validateCreation } from "./game/campaign";
-import { RunState, ShopOffer, addConsumable, advanceAct, claimReward, createReward, createShop, enterNode, equipFromBag, finishNode, runMaxHp, sellBagItem, sellConsumable, spendAttrPoint, startCampaignRun, startRoguelikeRun, syncRunToCampaign, unequipSlot } from "./game/run";
+import { RunState, ShopOffer, addConsumable, advanceAct, applyRoguelikeItem, claimReward, createReward, createShop, enterNode, equipFromBag, finishNode, runMaxHp, sellBagItem, sellConsumable, spendAttrPoint, startCampaignRun, startRoguelikeRun, syncRunToCampaign, unequipSlot } from "./game/run";
 import { computeStats, xpToNext } from "./game/stats";
 import { Arena, PlayerState } from "./game/arena";
 import * as models from "./game/models";
@@ -53,6 +54,7 @@ import {
   overlayHtml,
   restScreenHtml,
   rewardScreenHtml,
+  rlPreviewHtml,
   roguelikeScreenHtml,
   shopScreenHtml,
   titleScreenHtml,
@@ -122,6 +124,9 @@ export class App {
   // UI state
   create: CreateState;
   rlSelected = "heel";
+  /** Character shown in the roguelike detail box while focus/hover moves over the roster (null = selected). */
+  private rlPreview: string | null = null;
+  private rlHover: string | null = null;
   hubTab: HubTab = "expedition";
   hubShop: ShopOffer | null = null;
   hubIlvl = 1;
@@ -145,6 +150,8 @@ export class App {
   private vignette: HTMLElement;
   private toastEl: HTMLElement;
   private toastT = 0;
+  private toastSetAt = 0;
+  private lastToastScreen = "";
   private focusEl: HTMLElement | null = null;
   private navActive = false;
   private time = 0;
@@ -155,6 +162,7 @@ export class App {
     this.renderer = new CubeRenderer(canvas);
     this.input = new Input();
     this.audio = new AudioEngine();
+    this.audio.setAudioPack(assets.audioPack);
     this.settings = loadSettings();
     this.applyAudioSettings();
     this.campaign = loadCampaign();
@@ -242,6 +250,22 @@ export class App {
     };
     this.ui.addEventListener("input", onInput);
     this.overlayRoot.addEventListener("input", onInput);
+    // Roguelike roster: hovering a Heel with the mouse previews it in the info box too.
+    const onRosterHover = (e: Event) => {
+      if (this.screen !== "roguelike" || this.overlay) return;
+      const t = e.target as HTMLElement | null;
+      const card = t?.closest?.('[data-action="rl-char"]') as HTMLElement | null;
+      const id = card?.dataset.arg ?? null;
+      if (this.rlHover === id) return;
+      this.rlHover = id;
+      this.refreshRlPreview();
+    };
+    this.ui.addEventListener("pointermove", onRosterHover);
+    this.ui.addEventListener("pointerleave", () => {
+      if (this.rlHover === null) return;
+      this.rlHover = null;
+      this.refreshRlPreview();
+    });
   }
 
   private onDelegatedClick(e: Event): void {
@@ -279,6 +303,7 @@ export class App {
     this.toastEl.textContent = text;
     this.toastEl.classList.add("show");
     this.toastT = seconds;
+    this.toastSetAt = performance.now();
   }
 
   // -------------------------------------------------------------------------
@@ -296,6 +321,27 @@ export class App {
     this.focusEl = el;
     el.classList.add("focused");
     if (scroll) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Roguelike roster: focusing a Heel previews it in the detail box; leaving the roster
+    // (back / start buttons) snaps the box back to the committed selection.
+    if (this.screen === "roguelike") this.refreshRlPreview();
+  }
+
+  /** Hovered Heel wins over the focused one; with neither, the committed selection is shown. */
+  private refreshRlPreview(): void {
+    const focusId = this.focusEl && this.focusEl.isConnected && this.focusEl.dataset.action === "rl-char" ? this.focusEl.dataset.arg ?? null : null;
+    this.applyRlPreview(this.rlHover ?? focusId);
+  }
+
+  private applyRlPreview(previewId: string | null): void {
+    if (this.rlPreview === previewId) return;
+    this.rlPreview = previewId;
+    const head = document.getElementById("rl-preview-head");
+    const detail = document.getElementById("rl-preview-detail");
+    if (!head || !detail) return;
+    const view = rlPreviewHtml(previewId ?? this.rlSelected);
+    head.innerHTML = view.head;
+    detail.innerHTML = view.detail;
+    paintIcons(head);
   }
 
   private applyFocus(container: HTMLElement, preferredId?: string): void {
@@ -328,12 +374,67 @@ export class App {
       return;
     }
     const dir = frame.navUp ? "up" : frame.navDown ? "down" : frame.navLeft ? "left" : "right";
+    // Keyboard/gamepad navigation takes over from any mouse hover preview.
+    this.rlHover = null;
+    if (this.screen === "roguelike" && this.navRoguelike(cur, items, dir)) return;
+    const best = this.spatialMove(cur, items, dir);
+    if (best) this.setFocus(best);
+  }
+
+  /**
+   * Roguelike roster focus order: Right on the last column goes to START (never BACK), vertical
+   * and Left moves stay inside the roster grid, and BACK is only reachable from START (Up).
+   */
+  private navRoguelike(cur: HTMLElement, items: HTMLElement[], dir: "up" | "down" | "left" | "right"): boolean {
+    const cards = items.filter((el) => el.dataset.action === "rl-char");
+    const start = items.find((el) => el.dataset.fid === "rl-start") ?? null;
+    const back = items.find((el) => el.dataset.fid === "rl-back") ?? null;
+    if (cur.dataset.action === "rl-char") {
+      if (dir === "right") {
+        const cr = cur.getBoundingClientRect();
+        const ccy = cr.top + cr.height / 2;
+        const nextCol = cards
+          .filter((el) => el !== cur)
+          .map((el) => ({ el, r: el.getBoundingClientRect() }))
+          .filter(({ r }) => r.left >= cr.right - 4 && Math.abs(r.top + r.height / 2 - ccy) < cr.height * 0.6)
+          .sort((a, b) => a.r.left - b.r.left)[0];
+        const target = nextCol ? nextCol.el : start;
+        if (target) this.setFocus(target);
+        return true;
+      }
+      const best = this.spatialMove(cur, cards, dir);
+      if (best) this.setFocus(best);
+      return true;
+    }
+    if (start && cur === start) {
+      if (dir === "up") {
+        if (back) this.setFocus(back);
+      } else if (dir === "left") {
+        const best = this.spatialMove(cur, cards, dir);
+        if (best) this.setFocus(best);
+      }
+      return true;
+    }
+    if (back && cur === back) {
+      if (dir === "down") {
+        if (start) this.setFocus(start);
+      } else if (dir === "left") {
+        const best = this.spatialMove(cur, cards, dir);
+        if (best) this.setFocus(best);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Spatial focus picker shared by menus: prefers elements lined up with the current one. */
+  private spatialMove(cur: HTMLElement, pool: HTMLElement[], dir: "up" | "down" | "left" | "right"): HTMLElement | null {
     const cr = cur.getBoundingClientRect();
     const ccx = cr.left + cr.width / 2;
     const ccy = cr.top + cr.height / 2;
     let best: HTMLElement | null = null;
     let bestScore = Infinity;
-    for (const el of items) {
+    for (const el of pool) {
       if (el === cur) continue;
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
@@ -362,12 +463,14 @@ export class App {
       // merely "diagonally nearby" ones — this keeps side-by-side buttons reachable with left/right.
       const aligned = overlap > Math.min(span * 0.35, 14);
       const score = primary + perp * (aligned ? 1.2 : 6) + (aligned ? 0 : 1000);
-      if (score < bestScore) {
+      // Small tolerance keeps ties deterministic: on an exact tie the earlier element in the
+      // DOM wins (e.g. pressing Down from a full-width button to a row of two equal buttons).
+      if (score < bestScore - 0.75) {
         bestScore = score;
         best = el;
       }
     }
-    if (best) this.setFocus(best);
+    return best;
   }
 
   private activateFocus(container: HTMLElement): void {
@@ -406,7 +509,7 @@ export class App {
     }
     // Overlay tabs: cycle with gamepad RB/RT (next) and LB/LT (previous), or E / Q on keyboard.
     if (this.overlay && (frame.tabNextPressed || frame.tabPrevPressed)) {
-      const order: OverlayTab[] = ["character", "inventory", "howto", "options"];
+      const order: OverlayTab[] = this.overlayTabs();
       const idx = Math.max(0, order.indexOf(this.overlay.tab));
       const next = order[(idx + (frame.tabNextPressed ? 1 : -1) + order.length) % order.length];
       this.overlay.tab = next;
@@ -418,6 +521,12 @@ export class App {
     }
     if (frame.confirmPressed) this.activateFocus(container);
     if (frame.backPressed) this.handleBack();
+  }
+
+  /** Roguelike has no bag, so the inventory tab only exists in campaign runs. */
+  private overlayTabs(): OverlayTab[] {
+    if (this.run?.mode === "roguelike") return ["character", "howto", "options"];
+    return ["character", "inventory", "howto", "options"];
   }
 
   private handleBack(): void {
@@ -475,7 +584,7 @@ export class App {
 
   private runStats(): BuildStats {
     const run = this.run!;
-    return computeStats({ characterId: run.characterId, traits: run.traits, baseAttrs: run.baseAttrs, level: run.level, equipment: run.equipment });
+    return computeStats({ characterId: run.characterId, traits: run.traits, baseAttrs: run.baseAttrs, level: run.level, equipment: run.equipment, relics: run.relics });
   }
 
   private renderAll(preferredFocusId?: string): void {
@@ -484,6 +593,11 @@ export class App {
   }
 
   private renderScreen(preferredFocusId?: string): void {
+    // A toast from the previous screen should not linger over the new one.
+    if (this.screen !== this.lastToastScreen) {
+      if (this.toastT > 0 && performance.now() - this.toastSetAt > 250) this.clearToast();
+      this.lastToastScreen = this.screen;
+    }
     let html = "";
     const c = this.campaign;
     const run = this.run;
@@ -495,6 +609,8 @@ export class App {
         html = createScreenHtml({ state: this.create, stats: this.computeCreateStats() });
         break;
       case "roguelike":
+        this.rlPreview = null;
+        this.rlHover = null;
         html = roguelikeScreenHtml({ selected: this.rlSelected });
         break;
       case "hub":
@@ -757,6 +873,7 @@ export class App {
     const frame = this.input.poll(rawDt);
     this.perf.add("input", performance.now() - t);
     if (frame.anyPressed) this.audio.unlock();
+    this.audio.setMusicTrack(this.musicTrackForState());
 
     if (this.toastT > 0) {
       this.toastT -= rawDt;
@@ -800,7 +917,7 @@ export class App {
         }
         if (!consoleOpen && this.screen === "combat" && this.arena) {
           if (frame.pausePressed) this.openOverlay("character");
-          else if (frame.inventoryPressed) this.openOverlay("inventory");
+          else if (frame.inventoryPressed) this.openOverlay(this.run?.mode === "roguelike" ? "character" : "inventory");
         }
       } else if (!consoleOpen) {
         t = performance.now();
@@ -821,6 +938,26 @@ export class App {
     }
     this.perf.endFrame(realDt * 1000, performance.now() - tFrame);
   };
+
+  /** Which music track belongs to the current screen (baked loops crossfade; synth fallback ignores it). */
+  private musicTrackForState(): MusicTrack {
+    switch (this.screen) {
+      case "title":
+      case "create":
+      case "roguelike":
+      case "howto":
+      case "options":
+      case "death":
+        return "title";
+      case "hub":
+      case "victory":
+        return "hub";
+      case "combat":
+        return this.arena?.bossEncounter ? "boss" : "combat";
+      default:
+        return "combat";
+    }
+  }
 
   /** Keeps a runtime exception from turning into an endless "ghost" simulation: log it and pause safely. */
   private handleRuntimeError(err: unknown): void {
@@ -1137,6 +1274,7 @@ export class App {
 
   private openOverlay(tab: OverlayTab): void {
     if (!this.run) return;
+    if (this.run.mode === "roguelike" && tab === "inventory") tab = "character";
     this.overlay = { tab };
     this.confirmAbandon = false;
     this.sfx("click");
@@ -1297,8 +1435,11 @@ export class App {
       // ----- Roguelike select -----
       case "rl-char":
         this.rlSelected = arg;
+        this.rlPreview = null;
+        this.rlHover = null;
         this.sfx("click");
-        this.renderAll(`rl-${arg}`);
+        // Picking a Heel moves focus straight to START; go back to the roster to pick another.
+        this.renderAll("rl-start");
         break;
       case "rl-start":
         this.sfx("confirm");
@@ -1433,7 +1574,7 @@ export class App {
         this.selectNode(arg);
         break;
       case "map-inventory":
-        this.openOverlay("inventory");
+        this.openOverlay(this.run?.mode === "roguelike" ? "character" : "inventory");
         break;
       case "map-menu":
         this.openOverlay("character");
@@ -1459,6 +1600,17 @@ export class App {
         if (this.run.ash < price) {
           this.sfx("denied");
           this.toast("Not enough Ash.");
+          break;
+        }
+        if (this.run.mode === "roguelike") {
+          // No bag in roguelike: buying applies the item to the Heel immediately.
+          this.run.ash -= price;
+          const applied = applyRoguelikeItem(this.run, item);
+          this.shopSold.add(idx);
+          this.sfx("buy");
+          this.toast(applied.note, 2.4);
+          this.afterStateChange();
+          this.renderAll("shop-leave");
           break;
         }
         if (this.run.inventory.items.length >= 30) {
@@ -1669,14 +1821,14 @@ export class App {
         }
         break;
       case "ov-equip": {
-        if (this.run && equipFromBag(this.run, arg)) {
+        if (this.run && this.run.mode === "campaign" && equipFromBag(this.run, arg)) {
           this.sfx("equip");
           this.overlayRefresh();
         } else this.sfx("denied");
         break;
       }
       case "ov-unequip": {
-        if (this.run && unequipSlot(this.run, arg as Slot)) {
+        if (this.run && this.run.mode === "campaign" && unequipSlot(this.run, arg as Slot)) {
           this.sfx("equip");
           this.overlayRefresh(`ov-unequip-${arg}`);
         } else {
@@ -1747,7 +1899,8 @@ export class App {
           "  heal | hurt <n>              heal to full / take n damage",
           "  kill                         kill all enemies in the arena",
           "  clear | winroom              instantly clear the current room",
-          "  wave                         skip to the next wave",
+          "  wave                         finish the survival timer (opens the gate)",
+          "  timer <seconds>              set the remaining survival time",
           "  bullets                      clear all enemy bullets",
           "  spawn <grunt|spitter|brute|wisp|boss> [elite]",
           "  dmg <n>                      deal n damage to all enemies",
@@ -1762,6 +1915,7 @@ export class App {
           "  tp <x> <z>                   teleport the player",
           "  perf [on|off|toggle|reset]   performance overlay / print a perf snapshot",
           "  assets                       show the baked binary asset pack status",
+          "  audio                        show the audio pipeline status (baked pack vs procedural synth)",
           "  state                        print current state",
         ].join("\n");
       case "freeze": {
@@ -1848,7 +2002,14 @@ export class App {
       case "wave":
         if (!this.arena) return "Not in combat.";
         this.arena.devSkipWave();
-        return "wave skipped";
+        return "survival timer finished";
+      case "timer": {
+        if (!this.arena) return "Not in combat.";
+        if (!this.arena.survival) return "Boss rooms have no survival timer.";
+        const sec = parseFloat(a1 ?? "5");
+        this.arena.devSetTimer(Number.isFinite(sec) ? sec : 5);
+        return `survival timer set to ${this.arena.timeLeft.toFixed(1)}s`;
+      }
       case "bullets":
         if (!this.arena) return "Not in combat.";
         return `cleared ${this.arena.devClearBullets()} bullets`;
@@ -1947,6 +2108,13 @@ export class App {
         if (rarityArg && RARITIES.includes(rarityArg)) {
           // Re-roll with the requested rarity.
           item = generateItem(rng, ilvl, { baseId: item.defId, rarity: rarityArg });
+        }
+        if (this.run && this.run.mode === "roguelike") {
+          // No bag in roguelike: generated items go straight onto the Heel like loot picks.
+          const applied = applyRoguelikeItem(this.run, item);
+          this.afterStateChange();
+          this.renderAll();
+          return `+ ${item.name} [${item.rarity} ${item.slot} iLvl ${item.ilvl}] — ${applied.kind === "weapon" ? "equipped" : "stacked"} | ${itemStatLines(item).slice(0, 2).join(" | ")}`;
         }
         if (carrier.inventory.items.length >= 30) return "Bag is full.";
         carrier.inventory.items.push(item);
@@ -2158,15 +2326,25 @@ export class App {
         if (this.arena) lines.push(`current arena shell source: ${this.arena.shellSource ?? "not built yet"}`);
         return lines.join("\n");
       }
+      case "audio": {
+        const st = this.audio.status();
+        const lines = [
+          `audio mode=${st.mode} decoded=${st.decoded}/${st.total} track=${st.track} bufferMusic=${st.bufferMusic ?? "synth"}`,
+          `baked: ${st.baked.length ? st.baked.join(", ") : "(none — drop files in audio-src/ and rebuild, see docs/AUDIO_PROMPTS.md)"}`,
+        ];
+        if (this.assets.manifest?.audio) lines.push(`pack: assets/${this.assets.manifest.audio.file} (${(this.assets.manifest.audio.bytes / 1024).toFixed(0)} KB, ${this.assets.manifest.audio.codec}, ${this.assets.manifest.audio.count} assets)`);
+        return lines.join("\n");
+      }
       case "state":
       case "info": {
         const lines = [`screen=${this.screen} overlay=${this.overlay?.tab ?? "none"} devOpen=${this.dev.open} fps=${this.debug.fps} frozen=${this.debug.frozen} speed=${this.debug.timeScale} god=${this.debug.god}`];
         if (this.run) {
-          lines.push(`run: mode=${this.run.mode} char=${this.run.characterId} act=${this.run.act} depth=${this.run.depth} node=${this.run.nodeType} hp=${this.run.hp.toFixed(0)}/${runMaxHp(this.run)} level=${this.run.level} ash=${this.run.ash} bag=${this.run.inventory.items.length} avail=[${this.run.available.join(",")}]`);
+          lines.push(`run: mode=${this.run.mode} char=${this.run.characterId} act=${this.run.act} depth=${this.run.depth} node=${this.run.nodeType} hp=${this.run.hp.toFixed(0)}/${runMaxHp(this.run)} level=${this.run.level} ash=${this.run.ash} bag=${this.run.inventory.items.length} relics=${this.run.relics.length} avail=[${this.run.available.join(",")}]`);
         }
         if (this.campaign) lines.push(`campaign: ${this.campaign.name} (${this.campaign.characterId}) lvl=${this.campaign.level} ash=${this.campaign.ash} torment=${this.campaign.torment} unlockedAct=${this.campaign.unlockedAct} runs=${this.campaign.stats.runs} wins=${this.campaign.stats.wins}`);
         if (this.arena) {
-          lines.push(`arena: phase=${this.arena.phase} wave=${this.arena.waveInfo.index + 1}/${this.arena.waveInfo.total} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp} shell=${this.arena.shellSource ?? "pending"}`);
+          const surv = this.arena.survival ? `timer=${this.arena.timeLeft.toFixed(1)}s/${this.arena.surviveDuration}s` : `timer=boss`;
+          lines.push(`arena: phase=${this.arena.phase} ${surv} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp} shell=${this.arena.shellSource ?? "pending"}`);
         }
         return lines.join("\n");
       }

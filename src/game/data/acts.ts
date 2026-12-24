@@ -268,86 +268,79 @@ function unlockedKinds(act: number, depth: number): Exclude<EnemyKind, "boss">[]
 
 const ELITE_MOD_LIST: EliteMod[] = ["frenzied", "armored", "volatile", "giant"];
 
-function pickWaveKinds(rng: Rng, budget: number, act: number, depth: number, swarm: boolean): SpawnDef[] {
+/** Survival encounters: how long the player must hold out (seconds) in a battle / elite room. */
+export function survivalDuration(act: number, depth: number, nodeType: NodeType): number {
+  const base = 55 + depth * 6 + (act - 1) * 10; // 61s (act 1, depth 1) … 123s (act 3, depth 8)
+  return Math.round(nodeType === "elite" ? base * 0.7 : base);
+}
+
+/** Seconds between spawn packs at a given intensity (0 = start, 1 = last moment). */
+export function survivalSpawnInterval(intensity: number, eliteRoom: boolean): number {
+  // Horde pacing: a fresh pack every ~1.35s at the start, down to ~0.55s at the end.
+  const base = 1.35 - 0.8 * Math.min(1, Math.max(0, intensity));
+  return base * (eliteRoom ? 1.12 : 1);
+}
+
+/**
+ * One spawn pack for a survival encounter. Enemies never stop arriving: packs start as a small
+ * mob and grow into proper horde waves as the timer runs down. Occasional elites join late packs.
+ */
+export function pickSurvivalPack(
+  rng: Rng,
+  act: number,
+  depth: number,
+  intensity: number,
+  eliteRoom: boolean,
+  swarm: boolean,
+): SpawnDef[] {
   const kinds = unlockedKinds(act, depth);
+  let budget = (3.6 + depth * 0.8 + (act - 1) * 2.2) * (0.75 + 0.85 * intensity) * (swarm ? 1.35 : 1) * (eliteRoom ? 0.85 : 1);
   const out: SpawnDef[] = [];
-  let left = budget;
   let brutes = 0;
   let guard = 0;
-  const maxCount = 12;
-  while (left > 0.6 && out.length < maxCount && guard++ < 40) {
-    const affordable = kinds.filter((k) => ENEMY_BASE[k].cost <= left + 0.4);
+  const maxCount = swarm ? 30 : 24;
+  const maxBrutes = act >= 3 ? 3 : act >= 2 ? 2 : 1;
+  while (budget > 0.5 && out.length < maxCount && guard++ < 80) {
+    const affordable = kinds.filter((k) => ENEMY_BASE[k].cost <= budget + 0.35);
     if (affordable.length === 0) break;
     const weights: [Exclude<EnemyKind, "boss">, number][] = affordable.map((k) => {
       let w = 1;
-      if (k === "grunt") w = 4.2;
-      else if (k === "spitter") w = 2.0;
-      else if (k === "wisp") w = 1.9;
-      else if (k === "brute") w = brutes < (act >= 3 ? 2 : 1) ? 1.1 : 0;
+      if (k === "grunt") w = 5.4;
+      else if (k === "spitter") w = 2.2;
+      else if (k === "wisp") w = 2.0;
+      else if (k === "brute") w = brutes < maxBrutes ? 1.0 : 0;
       return [k, w];
     });
-    const kind = rng.weighted(weights.filter((w) => w[1] > 0));
+    const usable = weights.filter((w) => w[1] > 0);
+    if (usable.length === 0) break;
+    const kind = rng.weighted(usable);
     out.push({ kind });
-    left -= ENEMY_BASE[kind].cost;
+    budget -= ENEMY_BASE[kind].cost;
     if (kind === "brute") brutes++;
   }
-  if (out.length < 3) {
-    while (out.length < 3) out.push({ kind: "grunt" });
-  }
-  if (swarm) {
-    // Swarm: roughly 35% more bodies, leaning on cheap ones.
-    const extra = Math.max(1, Math.round(out.length * 0.35));
-    for (let i = 0; i < extra; i++) out.push({ kind: rng.chance(0.72) ? "grunt" : rng.pick(kinds) });
+  if (out.length === 0) out.push({ kind: "grunt" });
+  // Occasional elite joins a pack later in the timer.
+  if (depth >= 4 && intensity > 0.45) {
+    const chance = (0.07 + 0.03 * act) * (intensity - 0.3) * 2;
+    if (rng.chance(chance)) {
+      const idx = rng.int(0, out.length - 1);
+      if (out[idx].kind !== "brute") {
+        out[idx].elite = true;
+        out[idx].mod = rng.pick(ELITE_MOD_LIST);
+      }
+    }
   }
   return out;
 }
 
-export function generateWaves(
-  rng: Rng,
-  act: number,
-  depth: number,
-  nodeType: NodeType,
-  modifiers: RoomModifierId[],
-): WaveDef[] {
-  if (nodeType === "boss") return [];
-  const swarm = modifiers.includes("swarm");
-  const baseBudget = 3.0 + depth * 0.72 + (act - 1) * 2.0;
-
-  if (nodeType === "elite") {
-    const kinds = unlockedKinds(act, depth).filter((k) => k !== "wisp" || depth >= 4 || act >= 2);
-    const eliteKind = rng.weighted<Exclude<EnemyKind, "boss">>([
-      ["grunt", 3],
-      ["spitter", 2],
-      ["brute", 1.6],
-      ["wisp", kinds.includes("wisp") ? 1.6 : 0],
-    ]);
-    const mod = rng.pick(ELITE_MOD_LIST);
-    const spawns: SpawnDef[] = [{ kind: eliteKind, elite: true, mod }];
-    const supportBudget = Math.max(2, baseBudget * 0.55);
-    const supports = pickWaveKinds(rng, supportBudget, act, depth, swarm).slice(0, swarm ? 6 : 4);
-    // Keep supports cheap-ish: replace accidental brutes with grunts/spitters.
-    for (const s of supports) {
-      if (s.kind === "brute") s.kind = rng.chance(0.5) ? "grunt" : "spitter";
-      spawns.push(s);
-    }
-    return [{ spawns }];
-  }
-
-  const waveCount = depth <= 3 ? 2 : rng.chance(0.65) ? 3 : 2;
-  const waves: WaveDef[] = [];
-  for (let i = 0; i < waveCount; i++) {
-    const isLast = i === waveCount - 1;
-    let budget = (baseBudget / waveCount) * (isLast ? 1.3 : 0.95) + (isLast ? 0.8 : 0);
-    // The final wave sometimes brings an elite guest at deeper floors.
-    if (isLast && depth >= 5 && nodeType === "battle" && rng.chance(0.16 + (act - 1) * 0.05)) {
-      const kinds = unlockedKinds(act, depth);
-      const kind = rng.pick(kinds);
-      const spawns: SpawnDef[] = [{ kind, elite: true, mod: rng.pick(ELITE_MOD_LIST) }];
-      spawns.push(...pickWaveKinds(rng, Math.max(1.5, budget - 2.2), act, depth, swarm).slice(0, 3));
-      waves.push({ spawns });
-      continue;
-    }
-    waves.push({ spawns: pickWaveKinds(rng, budget, act, depth, swarm) });
-  }
-  return waves;
+/** Elite rooms always start with a champion (an elite of an unlocked kind). */
+export function pickEliteChampion(rng: Rng, act: number, depth: number): SpawnDef {
+  const kinds = unlockedKinds(act, depth);
+  const kind = rng.weighted<Exclude<EnemyKind, "boss">>([
+    ["grunt", 3],
+    ["spitter", 2],
+    ["brute", 1.6],
+    ["wisp", kinds.includes("wisp") ? 1.6 : 0],
+  ]);
+  return { kind, elite: true, mod: rng.pick(ELITE_MOD_LIST) };
 }

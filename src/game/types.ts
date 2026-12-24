@@ -229,8 +229,8 @@ export const MAX_LEVEL = 30;
 export type NodeType = "battle" | "elite" | "shop" | "rest" | "treasure" | "boss";
 
 export const NODE_INFO: Record<NodeType, { name: string; icon: string; desc: string; color: string }> = {
-  battle: { name: "Slaughter", icon: "⚔", desc: "A pack of pit-dwellers blocks the way.", color: "#d9d2c7" },
-  elite: { name: "Elite", icon: "♛", desc: "A champion of the pit. Dangerous, but it drops better loot.", color: "#ffb347" },
+  battle: { name: "Slaughter", icon: "⚔", desc: "Endless packs. Hold out until the timer runs out.", color: "#d9d2c7" },
+  elite: { name: "Elite", icon: "♛", desc: "A champion leads the onslaught. Survive the timer for better loot.", color: "#ffb347" },
   shop: { name: "Market", icon: "◈", desc: "A hooded merchant sells weapons, gear and blood.", color: "#74e08a" },
   rest: { name: "Bonfire", icon: "▲", desc: "Catch your breath. Heal, or feed the fire.", color: "#ff7a3a" },
   treasure: { name: "Cache", icon: "▣", desc: "A forgotten stash of the dead.", color: "#ffd76a" },

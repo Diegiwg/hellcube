@@ -7,7 +7,7 @@ import { Campaign, Settings } from "../game/campaign";
 import { RewardOffer, RunState, ShopOffer, skipRewardAsh } from "../game/run";
 import { xpToNext } from "../game/stats";
 import { LAYOUT_INFO } from "../game/layout";
-import { heroIconHtml, iconHtml } from "./icons";
+import { heroPortraitHtml, iconHtml } from "./icons";
 
 export function esc(s: string): string {
   return String(s).replace(/[&<>"']/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;"));
@@ -54,6 +54,8 @@ export interface ItemCardOpts {
   compact?: boolean;
   badge?: string;
   showBlurb?: boolean;
+  /** Extra hint line under the stats (e.g. roguelike "Replaces ..." / "Stacks permanently"). */
+  note?: string;
 }
 
 export function itemCardHtml(item: Item, opts: ItemCardOpts = {}): string {
@@ -75,6 +77,7 @@ export function itemCardHtml(item: Item, opts: ItemCardOpts = {}): string {
       </div>
     </div>
     <div class="item-stats">${lines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+    ${opts.note ? `<div class="item-note">${esc(opts.note)}</div>` : ""}
     ${opts.showBlurb !== false && !opts.compact ? `<div class="item-blurb">${esc(item.blurb)}</div>` : ""}
     ${actions ? `<div class="item-actions">${actions}</div>` : ""}
   `;
@@ -139,27 +142,36 @@ export interface CreateState {
 
 function rosterCardHtml(ch: (typeof CHARACTERS)[number], selected: boolean, action: string, fid: string, compact = false): string {
   return `
-    <button class="roster-card ${selected ? "selected" : ""} ${compact ? "compact" : ""}" data-action="${action}" data-arg="${ch.id}" data-fid="${fid}">
-      <div class="roster-icon">${heroIconHtml(ch.palette, "icon roster-hero")}</div>
+    <button class="roster-card ${selected ? "selected" : ""} ${compact ? "compact" : ""}" data-action="${action}" data-arg="${ch.id}" data-fid="${fid}" aria-pressed="${selected ? "true" : "false"}">
+      <div class="roster-icon">${heroPortraitHtml(ch.id, ch.palette, "icon roster-hero")}</div>
       <div class="roster-body">
         <div class="roster-name">${esc(ch.name)}</div>
         <div class="roster-title">${esc(ch.title)}</div>
         <div class="roster-diff" title="Difficulty">${diffSkulls(ch.difficulty)}</div>
       </div>
+      ${selected ? `<span class="roster-check" aria-hidden="true">✓</span>` : ""}
     </button>`;
 }
 
-function characterDetailHtml(ch: (typeof CHARACTERS)[number]): string {
-  return `
-    <div class="char-detail">
-      <div class="cd-head">
+function characterDetailHtml(ch: (typeof CHARACTERS)[number], showHead = true): string {
+  const bonus = Object.keys(ch.attrBonus).length
+    ? `<div class="cd-block"><span class="tag tag-green">BONUS</span><div><p>${Object.entries(ch.attrBonus)
+        .map(([k, v]) => `+${v} ${ATTR_INFO[k as keyof Attrs].name}`)
+        .join(" · ")}</p></div></div>`
+    : "";
+  const head = showHead
+    ? `<div class="cd-head">
         <span class="cd-name" style="color:${ch.color}">${esc(ch.name)}</span>
         <span class="cd-title">${esc(ch.title)}</span>
-      </div>
+      </div>`
+    : "";
+  return `
+    <div class="char-detail">
+      ${head}
       <p class="cd-blurb">${esc(ch.blurb)}</p>
-      <div class="cd-passive"><span class="tag">PASSIVE</span> <b>${esc(ch.passiveName)}</b> — ${esc(ch.passiveDesc)}</div>
-      <div class="cd-start"><span class="tag">SIGNATURE WEAPON</span> <b>${esc(weaponName(ch.weapon))}</b>${weaponPerk(ch.weapon) ? ` — ${esc(weaponPerk(ch.weapon))}` : ""}</div>
-      ${Object.keys(ch.attrBonus).length ? `<div class="cd-start"><span class="tag">BONUS</span> ${Object.entries(ch.attrBonus).map(([k, v]) => `+${v} ${ATTR_INFO[k as keyof Attrs].name}`).join(", ")}</div>` : ""}
+      <div class="cd-block"><span class="tag">PASSIVE</span><div><b>${esc(ch.passiveName)}</b><p>${esc(ch.passiveDesc)}</p></div></div>
+      <div class="cd-block"><span class="tag tag-gold">SIGNATURE WEAPON</span><div><b>${esc(weaponName(ch.weapon))}</b><p>${esc(weaponPerk(ch.weapon))}</p></div></div>
+      ${bonus}
     </div>`;
 }
 
@@ -250,7 +262,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
       </section>
       <aside class="panel create-side">
         <h3>THE DAMNED SHEET</h3>
-        <div class="side-char">${heroIconHtml(ch.palette, "icon side-hero")}<div><div class="side-name">${esc(st.name || "Nameless Heel")}</div><div class="side-sub">${esc(ch.name)} · Level 1</div></div></div>
+        <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(st.name || "Nameless Heel")}</div><div class="side-sub">${esc(ch.name)} · Level 1</div></div></div>
         ${summaryStatsHtml(o.stats, st.characterId)}
         <div class="trait-summary">${st.traits.length ? st.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits picked yet.</span>`}</div>
         ${st.error ? `<div class="form-error">${esc(st.error)}</div>` : ""}
@@ -265,9 +277,19 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
 // Roguelike select
 // ===========================================================================
 
+/** Portrait header + detail box for a Heel; also used for live focus previews on the roguelike roster. */
+export function rlPreviewHtml(charId: string): { head: string; detail: string } {
+  const ch = getCharacter(charId);
+  return {
+    head: `<div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)}</div></div></div>`,
+    // The preview header above already shows the name and title, so the detail box skips them.
+    detail: characterDetailHtml(ch, false),
+  };
+}
+
 export function roguelikeScreenHtml(o: { selected: string }): string {
-  const ch = getCharacter(o.selected);
   const roster = CHARACTERS.map((c) => rosterCardHtml(c, c.id === o.selected, "rl-char", `rl-${c.id}`, true)).join("");
+  const preview = rlPreviewHtml(o.selected);
   return `
   <div class="screen rl-screen">
     <header class="screen-head">
@@ -285,13 +307,8 @@ export function roguelikeScreenHtml(o: { selected: string }): string {
         <div class="roster-grid rl-roster">${roster}</div>
       </section>
       <aside class="panel rl-side">
-        <div class="side-char">${heroIconHtml(ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)}</div></div></div>
-        ${characterDetailHtml(ch)}
-        <div class="rl-rules">
-          <div><span class="tag">RULES</span> Start at Level 1 with 7 in every attribute, no traits, your signature weapon and one Blood Flask.</div>
-          <div><span class="tag">GOAL</span> Cut through all three circles of Hell and kill the Warden of the Throne of Cubes.</div>
-          <div><span class="tag">DEATH</span> Ends the run. Nothing carries over — only your pride.</div>
-        </div>
+        <div id="rl-preview-head">${preview.head}</div>
+        <div id="rl-preview-detail">${preview.detail}</div>
         <button class="btn btn-primary btn-lg btn-block" data-action="rl-start" data-fid="rl-start">START ROGUELIKE RUN</button>
       </aside>
     </div>
@@ -360,9 +377,9 @@ export function consumablesRowHtml(inv: { consumables: Record<ConsumableId, numb
     .join("")}</div>`;
 }
 
-function attrsBlockHtml(carrier: { baseAttrs: Attrs; attrPoints: number; characterId: string }, action: string, fidPrefix: string): string {
+function attrsBlockHtml(carrier: { baseAttrs: Attrs; attrPoints: number; characterId: string }, action: string, fidPrefix: string, readOnly = false): string {
   const ch = getCharacter(carrier.characterId);
-  return `<div class="attr-list compact">${ATTRS.map((a) => {
+  return `<div class="attr-list compact ${readOnly ? "readonly" : ""}">${ATTRS.map((a) => {
     const base = carrier.baseAttrs[a];
     const bonus = ch.attrBonus[a] ?? 0;
     const info = ATTR_INFO[a];
@@ -370,24 +387,75 @@ function attrsBlockHtml(carrier: { baseAttrs: Attrs; attrPoints: number; charact
       <div class="attr-label"><b>${info.name}</b><span>${esc(info.desc)}</span></div>
       <div class="attr-ctrl">
         <div class="attr-value"><span class="attr-base">${base}</span>${bonus ? `<span class="attr-bonus">+${bonus}</span>` : ""}</div>
-        <button class="btn btn-square btn-primary" data-action="${action}" data-arg="${a}" data-fid="${fidPrefix}-attr-${a}" ${carrier.attrPoints <= 0 || base >= ATTR_MAX ? "disabled" : ""} aria-label="Increase ${info.name}">+</button>
+        ${readOnly ? "" : `<button class="btn btn-square btn-primary" data-action="${action}" data-arg="${a}" data-fid="${fidPrefix}-attr-${a}" ${carrier.attrPoints <= 0 || base >= ATTR_MAX ? "disabled" : ""} aria-label="Increase ${info.name}">+</button>`}
       </div>
     </div>`;
   }).join("")}</div>`;
 }
 
-function characterSheetHtml(o: { carrier: { characterId: string; traits: string[]; baseAttrs: Attrs; attrPoints: number; level: number; xp: number; equipment: Equipment }; stats: BuildStats; mode: "hub" | "run" }): string {
+function characterSheetHtml(o: {
+  carrier: { characterId: string; traits: string[]; baseAttrs: Attrs; attrPoints: number; level: number; xp: number; equipment: Equipment };
+  stats: BuildStats;
+  mode: "hub" | "run";
+  /** Roguelike: no XP/levels/bag. Weapons live in equipment.weapon, gear stacks in relics. */
+  roguelike?: boolean;
+  relics?: Item[];
+  flasks?: { consumables: Record<ConsumableId, number> };
+}): string {
   const ch = getCharacter(o.carrier.characterId);
-  return `
-    <div class="sheet-grid">
-      <div class="sheet-left">
-        <div class="side-char">${heroIconHtml(ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)} · Level ${o.carrier.level}</div></div></div>
-        <p class="cd-blurb">${esc(ch.blurb)}</p>
-        <div class="cd-passive"><span class="tag">PASSIVE</span> <b>${esc(ch.passiveName)}</b> — ${esc(ch.passiveDesc)}</div>
-        <div class="trait-summary">${o.carrier.traits.length ? o.carrier.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits.</span>`}</div>
-        <h4>ATTRIBUTES <span class="points-pill ${o.carrier.attrPoints > 0 ? "has" : ""}">${o.carrier.attrPoints} PT${o.carrier.attrPoints === 1 ? "" : "S"} TO SPEND</span></h4>
-        ${attrsBlockHtml(o.carrier, o.mode === "hub" ? "hub-attr" : "ov-attr", o.mode)}
-      </div>
+  const roguelike = !!o.roguelike;
+  const relics = o.relics ?? [];
+  const left = `
+    <div class="sheet-left">
+      <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)}${roguelike ? " · Roguelike" : ` · Level ${o.carrier.level}`}</div></div></div>
+      <p class="cd-blurb">${esc(ch.blurb)}</p>
+      <div class="cd-passive"><span class="tag">PASSIVE</span> <b>${esc(ch.passiveName)}</b> — ${esc(ch.passiveDesc)}</div>
+      <div class="trait-summary">${o.carrier.traits.length ? o.carrier.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits.</span>`}</div>
+      <h4>ATTRIBUTES${roguelike ? "" : ` <span class="points-pill ${o.carrier.attrPoints > 0 ? "has" : ""}">${o.carrier.attrPoints} PT${o.carrier.attrPoints === 1 ? "" : "S"} TO SPEND</span>`}</h4>
+      ${attrsBlockHtml(o.carrier, o.mode === "hub" ? "hub-attr" : "ov-attr", o.mode, roguelike)}
+    </div>`;
+
+  let right: string;
+  if (roguelike) {
+    const weapon = o.carrier.equipment.weapon;
+    const w = weapon?.weapon;
+    const weaponRow = weapon
+      ? `<div class="relic-row r-${weapon.rarity}">
+          <div class="item-icon small">${iconHtml(weapon.icon)}</div>
+          <div class="relic-info">
+            <div class="item-name" style="color:${RARITY_INFO[weapon.rarity].color}">${esc(weapon.name)}</div>
+            <div class="item-meta">${RARITY_INFO[weapon.rarity].name} · iLvl ${weapon.ilvl}${w ? ` · DMG ${Math.round(w.damage)} · ${w.rate.toFixed(1)}/s` : ""}</div>
+            ${w?.perk ? `<div class="relic-perk">${esc(w.perk)}</div>` : ""}
+          </div>
+        </div>`
+      : `<div class="empty-note">No weapon.</div>`;
+    const relicRows = relics.length
+      ? relics
+          .map((it) => {
+            const lines = itemStatLines(it).slice(0, 3);
+            return `<div class="relic-row r-${it.rarity}">
+              <div class="item-icon small">${iconHtml(it.icon)}</div>
+              <div class="relic-info">
+                <div class="item-name" style="color:${RARITY_INFO[it.rarity].color}">${esc(it.name)}</div>
+                <div class="item-meta">${RARITY_INFO[it.rarity].name} ${SLOT_NAMES[it.slot]} · iLvl ${it.ilvl}</div>
+                <div class="equip-stats">${lines.map((l) => `<span>${esc(l)}</span>`).join("")}</div>
+              </div>
+            </div>`;
+          })
+          .join("")
+      : `<div class="empty-note">No stacked items yet. Survive rooms and pick loot to grow.</div>`;
+    right = `
+      <div class="sheet-right">
+        <h4>DERIVED STATS</h4>
+        ${summaryStatsHtml(o.stats, o.carrier.characterId)}
+        <h4>SIGNATURE WEAPON</h4>
+        ${weaponRow}
+        <h4>ITEMS <span class="h3-sub">${relics.length}</span></h4>
+        <div class="relic-list">${relicRows}</div>
+        ${o.flasks ? `<h4>FLASKS</h4>${consumablesRowHtml(o.flasks, { use: true, fidPrefix: "ov" })}` : ""}
+      </div>`;
+  } else {
+    right = `
       <div class="sheet-right">
         <h4>DERIVED STATS</h4>
         ${summaryStatsHtml(o.stats, o.carrier.characterId)}
@@ -403,8 +471,9 @@ function characterSheetHtml(o: { carrier: { characterId: string; traits: string[
             })
             .join("")}
         </div>
-      </div>
-    </div>`;
+      </div>`;
+  }
+  return `<div class="sheet-grid ${roguelike ? "roguelike" : ""}">${left}${right}</div>`;
 }
 
 export function hubScreenHtml(d: HubData): string {
@@ -423,7 +492,7 @@ export function hubScreenHtml(d: HubData): string {
     const actCards = ACTS.map((act) => {
       const locked = act.id > c.unlockedAct;
       const selected = d.startAct === act.id;
-      return `<button class="act-card ${selected ? "selected" : ""} ${locked ? "locked" : ""}" data-action="hub-start-act" data-arg="${act.id}" data-fid="hub-act-${act.id}" ${locked ? "disabled" : ""}>
+      return `<button class="act-card ${selected ? "selected" : ""} ${locked ? "locked" : ""}" style="background-image: linear-gradient(180deg, rgba(9,6,10,.38) 0%, rgba(9,6,10,.82) 58%, rgba(7,4,8,.96) 100%), url('./assets/art/act-${act.id}.jpg')" data-action="hub-start-act" data-arg="${act.id}" data-fid="hub-act-${act.id}" ${locked ? "disabled" : ""}>
         <div class="act-num">ACT ${ROMAN[act.id - 1]}</div>
         <div class="act-name">${esc(act.name)}</div>
         <div class="act-tag">${esc(act.tagline)}</div>
@@ -517,7 +586,7 @@ export function hubScreenHtml(d: HubData): string {
   <div class="screen hub-screen">
     <header class="hub-head">
       <div class="hub-id">
-        <div class="hub-portrait">${heroIconHtml(ch.palette, "icon hub-hero")}</div>
+        <div class="hub-portrait">${heroPortraitHtml(c.characterId, ch.palette, "icon hub-hero")}</div>
         <div>
           <div class="kicker">THE BLOCK · SAFE GROUND</div>
           <h2>${esc(c.name)} <span class="hub-class" style="color:${ch.color}">· ${esc(ch.name.toUpperCase())}</span></h2>
@@ -552,7 +621,7 @@ const LANE_X = [24, 50, 76];
 
 function nodePos(n: MapNode): [number, number] {
   const x = LANE_X[n.lane] ?? 50;
-  const y = 92 - (n.row / 7) * 84;
+  const y = 93 - (n.row / 7) * 86;
   return [x, y];
 }
 
@@ -614,8 +683,8 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
         <p class="map-tagline">${esc(act.tagline)}</p>
       </div>
       <div class="head-actions">
-        <button class="btn" data-action="map-inventory" data-fid="map-inventory">INVENTORY</button>
-        <button class="btn btn-ghost" data-action="map-menu" data-fid="map-menu">MENU</button>
+        <button class="btn map-btn" data-action="map-inventory" data-fid="map-inventory"><span>${run.mode === "roguelike" ? "CHARACTER" : "INVENTORY"}</span><span class="btn-keys"><kbd>I</kbd><kbd class="gp">Y</kbd></span></button>
+        <button class="btn btn-ghost map-btn" data-action="map-menu" data-fid="map-menu"><span>MENU</span><span class="btn-keys"><kbd>Esc</kbd><kbd class="gp">START</kbd></span></button>
       </div>
     </header>
     <div class="map-layout">
@@ -627,13 +696,13 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
       </section>
       <aside class="map-side">
         <div class="panel run-card">
-          <div class="side-char">${heroIconHtml(ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${esc(ch.name)} · Level ${run.level} · ${run.mode === "campaign" ? "Campaign" : "Roguelike"}</div></div></div>
+          <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${esc(ch.name)} · ${run.mode === "campaign" ? `Level ${run.level} · Campaign` : `Roguelike · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}`}</div></div></div>
           <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
-          ${xpBarHtml(run.level, run.xp)}
+          ${run.mode === "campaign" ? xpBarHtml(run.level, run.xp) : ""}
           <div class="run-res"><span class="res-inline ash"><span class="ash-cube"></span>${Math.floor(run.ash)}</span><span class="res-inline">Blood ×${run.inventory.consumables.blood_flask}</span><span class="res-inline">Hellfire ×${run.inventory.consumables.hellfire_flask}</span></div>
-          ${run.attrPoints > 0 ? `<div class="form-hint">You have ${run.attrPoints} attribute point${run.attrPoints > 1 ? "s" : ""} to spend. Open INVENTORY → Character.</div>` : ""}
+          ${run.mode === "campaign" && run.attrPoints > 0 ? `<div class="form-hint">You have ${run.attrPoints} attribute point${run.attrPoints > 1 ? "s" : ""} to spend. Open INVENTORY → Character.</div>` : ""}
           ${run.torment > 0 ? `<div class="torment-chip">TORMENT ${run.torment}</div>` : ""}
-          <div class="bag-mini">Bag: ${run.inventory.items.length} / 30 items</div>
+          <div class="bag-mini">${run.mode === "campaign" ? `Bag: ${run.inventory.items.length} / 30 items` : `Items: ${run.relics.length + 1}`}</div>
         </div>
         <div class="panel legend-panel">
           <h3>CHOOSE YOUR NEXT ROOM</h3>
@@ -659,22 +728,28 @@ export function rewardScreenHtml(o: { run: RunState; offer: RewardOffer; stats: 
   const offer = o.offer;
   const ch = getCharacter(run.characterId);
   const full = run.inventory.items.length >= 30;
+  const roguelike = run.mode === "roguelike";
+  const curWeapon = run.equipment.weapon;
+  const noteFor = (it: Item): string | undefined => {
+    if (!roguelike) return undefined;
+    return it.slot === "weapon" ? (curWeapon ? `Replaces ${curWeapon.name}` : "Equips as your weapon") : `Stacks permanently on ${ch.name}`;
+  };
   return `
   <div class="screen reward-screen">
     <header class="screen-head center">
       <div>
-        <div class="kicker">ACT ${ROMAN[run.act - 1]} · DEPTH ${run.depth} · ${esc(ch.name.toUpperCase())} LV ${run.level}</div>
+        <div class="kicker">ACT ${ROMAN[run.act - 1]} · DEPTH ${run.depth} · ${esc(ch.name.toUpperCase())}${roguelike ? " · ROGUELIKE" : ` LV ${run.level}`}</div>
         <h2>${esc(offer.title)}</h2>
-        <p class="map-tagline">${esc(offer.subtitle)}</p>
+        <p class="map-tagline">${roguelike ? "Take one — it sticks to your Heel for the rest of the run." : esc(offer.subtitle)}</p>
       </div>
     </header>
     <div class="reward-meta">
       <span class="res-inline ash"><span class="ash-cube"></span>+${offer.ash} Ash on pickup</span>
       ${offer.consumable ? `<span class="res-inline">Bonus: ${esc(CONSUMABLE_DEFS[offer.consumable].name)}</span>` : ""}
-      <span class="res-inline ${full ? "warn" : ""}">Bag ${run.inventory.items.length}/30${full ? " — full, picks are auto-sold" : ""}</span>
+      ${roguelike ? `<span class="res-inline">Items: ${run.relics.length + 1}</span>` : `<span class="res-inline ${full ? "warn" : ""}">Bag ${run.inventory.items.length}/30${full ? " — full, picks are auto-sold" : ""}</span>`}
     </div>
     <div class="reward-cards">
-      ${offer.items.map((it, i) => itemCardHtml(it, { clickable: { action: "pick-reward", arg: it.uid, fid: `reward-${i}` } })).join("")}
+      ${offer.items.map((it, i) => itemCardHtml(it, { clickable: { action: "pick-reward", arg: it.uid, fid: `reward-${i}` }, note: noteFor(it) })).join("")}
     </div>
     <div class="reward-foot">
       <button class="btn btn-ghost" data-action="skip-reward" data-fid="skip-reward">SKIP — TAKE +${skipRewardAsh(run)} EXTRA ASH</button>
@@ -706,16 +781,18 @@ export function shopScreenHtml(o: { run: RunState; shop: ShopOffer; sold: Set<nu
     </header>
     <div class="shop-layout">
       <section class="panel shop-stock">
-        <h3>WARES <span class="h3-sub">${esc(ch.name)} · Level ${run.level}</span></h3>
+        <h3>WARES <span class="h3-sub">${esc(ch.name)}${run.mode === "roguelike" ? "" : ` · Level ${run.level}`}</span></h3>
         <div class="shop-cards">
           ${shop.items
             .map((it, i) => {
               const sold = o.sold.has(i);
               const price = Math.round(it.value * 1.5);
+              const note = run.mode === "roguelike" ? (it.slot === "weapon" ? "Replaces your weapon" : "Stacks permanently on your Heel") : undefined;
               return itemCardHtml(it, {
                 price,
                 dim: sold,
                 badge: sold ? "SOLD" : undefined,
+                note,
                 actions: [{ action: "shop-buy", label: sold ? "SOLD" : `BUY ◈ ${price}`, arg: String(i), fid: `shop-buy-${i}`, disabled: sold || run.ash < price }],
               });
             })
@@ -725,21 +802,31 @@ export function shopScreenHtml(o: { run: RunState; shop: ShopOffer; sold: Set<nu
         ${consumablesRowHtml(run.inventory, { buy: true, prices: shop.flaskPrices, fidPrefix: "shop" })}
       </section>
       <aside class="panel shop-side">
+        <div class="merchant-card"><img src="./assets/art/merchant.jpg" alt="" loading="lazy" onerror="this.remove()" /><div class="merchant-quote">"No refunds, no witnesses." — the Hooded Merchant</div></div>
         <h3>BLOOD BATH</h3>
         <div class="heal-box">
           <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
           <p>Restore 40% of your max HP. One soak per market.</p>
           <button class="btn btn-primary btn-block" data-action="shop-heal" data-fid="shop-heal" ${o.healUsed || run.ash < shop.healCost || run.hp >= o.stats.maxHp - 0.5 ? "disabled" : ""}>${o.healUsed ? "ALREADY SOAKED" : `SOAK ◈ ${shop.healCost}`}</button>
         </div>
-        <h3>SELL <span class="h3-sub">60% of value · bag ${run.inventory.items.length}/30</span></h3>
-        <div class="sell-list">
-          ${run.inventory.items.length === 0 ? `<div class="empty-note">Nothing in the bag.</div>` : run.inventory.items
-            .map((it) => `<div class="sell-row r-${it.rarity}"><div class="item-icon small">${iconHtml(it.icon)}</div><div class="sell-info"><div class="item-name">${esc(it.name)}</div><div class="item-meta">${RARITY_INFO[it.rarity].name} ${SLOT_NAMES[it.slot]} · iLvl ${it.ilvl}</div></div><button class="btn btn-sm btn-ghost" data-action="shop-sell" data-arg="${it.uid}" data-fid="shop-sell-${it.uid}">SELL +${Math.floor(it.value * 0.6)}</button></div>`)
-            .join("")}
-        </div>
-        <h3>SELL FLASKS</h3>
-        ${consumablesRowHtml(run.inventory, { sell: true, fidPrefix: "shop" })}
-        <p class="side-note">Tip: you can open your inventory (I / Y) before leaving to equip what you just bought.</p>
+        ${
+          run.mode === "roguelike"
+            ? `<h3>YOUR HEEL</h3>
+               <div class="sell-list">
+                 <div class="sell-row"><div class="sell-info"><div class="item-name">${esc(run.equipment.weapon?.name ?? "No weapon")}</div><div class="item-meta">Weapon · iLvl ${run.equipment.weapon?.ilvl ?? 1}</div></div></div>
+                 <div class="sell-row"><div class="sell-info"><div class="item-name">${run.relics.length} stacked item${run.relics.length === 1 ? "" : "s"}</div></div></div>
+               </div>
+               <p class="side-note">Items you buy apply to your Heel right away.</p>`
+            : `<h3>SELL <span class="h3-sub">60% of value · bag ${run.inventory.items.length}/30</span></h3>
+               <div class="sell-list">
+                 ${run.inventory.items.length === 0 ? `<div class="empty-note">Nothing in the bag.</div>` : run.inventory.items
+                   .map((it) => `<div class="sell-row r-${it.rarity}"><div class="item-icon small">${iconHtml(it.icon)}</div><div class="sell-info"><div class="item-name">${esc(it.name)}</div><div class="item-meta">${RARITY_INFO[it.rarity].name} ${SLOT_NAMES[it.slot]} · iLvl ${it.ilvl}</div></div><button class="btn btn-sm btn-ghost" data-action="shop-sell" data-arg="${it.uid}" data-fid="shop-sell-${it.uid}">SELL +${Math.floor(it.value * 0.6)}</button></div>`)
+                   .join("")}
+               </div>
+               <h3>SELL FLASKS</h3>
+               ${consumablesRowHtml(run.inventory, { sell: true, fidPrefix: "shop" })}
+               <p class="side-note">Tip: you can open your inventory (I / Y) before leaving to equip what you just bought.</p>`
+        }
       </aside>
     </div>
   </div>`;
@@ -801,7 +888,7 @@ function runSummaryHtml(run: RunState): string {
   const depthTotal = (run.act - 1) * 8 + run.depth;
   return `<div class="record-grid big">
     <div><span>Heel</span><b>${esc(ch.name)}</b></div>
-    <div><span>Level</span><b>${run.level}</b></div>
+    ${run.mode === "campaign" ? `<div><span>Level</span><b>${run.level}</b></div>` : `<div><span>Items</span><b>${run.relics.length + 1}</b></div>`}
     <div><span>Circle</span><b>${ROMAN[run.act - 1]} · ${esc(getAct(run.act).name)}</b></div>
     <div><span>Depth</span><b>${run.depth}/8</b></div>
     <div><span>Kills</span><b>${run.stats.kills}</b></div>
@@ -863,9 +950,21 @@ export function victoryScreenHtml(o: { run: RunState; campaign: Campaign | null 
 // How to play & options
 // ===========================================================================
 
+function toggleBtn(label: string, key: string, value: boolean, fid: string, block = true): string {
+  return `<button class="btn opt-toggle ${block ? "btn-block" : ""} ${value ? "is-on" : "is-off"}" data-action="opt-toggle" data-arg="${key}" data-fid="${fid}" aria-pressed="${value ? "true" : "false"}"><span class="opt-toggle-label">${label}</span><span class="toggle-pill ${value ? "on" : "off"}">${value ? "✓ ON" : "OFF"}</span></button>`;
+}
+
+function sliderRow(label: string, key: "music" | "sfx", value: number, fid: string): string {
+  return `<label class="opt-row"><span class="opt-row-label">${label}</span><input class="opt-range" type="range" min="0" max="1" step="0.05" value="${value}" data-key="${key}" data-fid="${fid}" /><span class="opt-val">${Math.round(value * 100)}%</span></label>`;
+}
+
+function ctrlRow(name: string, kb: string, pad: string): string {
+  return `<div class="ctrl-row"><span class="ctrl-name">${name}</span><div class="ctrl-keys"><span class="ctrl-kb">${kb}</span><span class="ctrl-or">/</span><span class="ctrl-pad">${pad}</span></div></div>`;
+}
+
 export function howToScreenHtml(): string {
   return `
-  <div class="screen info-screen">
+  <div class="screen info-screen howto-screen">
     <header class="screen-head">
       <div>
         <div class="kicker">SURVIVAL MANUAL</div>
@@ -873,38 +972,45 @@ export function howToScreenHtml(): string {
       </div>
       <div class="head-actions"><button class="btn btn-ghost" data-action="howto-back" data-fid="howto-back">← BACK</button></div>
     </header>
-    <div class="info-grid">
-      <section class="panel">
+    <div class="howto-banner">
+      <img src="./assets/art/title.jpg" alt="" loading="lazy" onerror="this.remove()" />
+      <div class="howto-banner-text"><b>Hell is made of cubes. So are you.</b><span>Survive the clock, stack your build, kill the Warden.</span></div>
+    </div>
+    <div class="howto-layout">
+      <section class="panel howto-controls">
         <h3>CONTROLS</h3>
-        <table class="controls-table">
-          <thead><tr><th>Action</th><th>Keyboard + Mouse</th><th>Gamepad</th></tr></thead>
-          <tbody>
-            <tr><td>Move</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Left stick</td></tr>
-            <tr><td>Aim</td><td>Mouse (or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> — aiming never fires)</td><td>Right stick (aims only)</td></tr>
-            <tr><td>Fire</td><td>Left mouse</td><td><kbd>RT</kbd></td></tr>
-            <tr><td>Auto Shoot / Aim Assist</td><td colspan="2">ON by default (Options → Combat Assists). Turn both OFF to aim and fire fully manually.</td></tr>
-            <tr><td>Dash (i-frames)</td><td><kbd>Space</kbd> / <kbd>Shift</kbd></td><td><kbd>A</kbd></td></tr>
-            <tr><td>Blood Flask</td><td><kbd>Q</kbd></td><td><kbd>B</kbd></td></tr>
-            <tr><td>Hellfire Flask</td><td><kbd>F</kbd></td><td><kbd>LB</kbd></td></tr>
-            <tr><td>Inventory / Character</td><td><kbd>I</kbd></td><td><kbd>Y</kbd></td></tr>
-            <tr><td>Pause</td><td><kbd>Esc</kbd> / <kbd>P</kbd></td><td><kbd>Start</kbd></td></tr>
-            <tr><td>Menus</td><td>Arrows / <kbd>WASD</kbd> + <kbd>Enter</kbd>, <kbd>Esc</kbd> back</td><td>D-pad / left stick + <kbd>A</kbd>, <kbd>B</kbd> back</td></tr>
-          </tbody>
-        </table>
-        <p class="side-note">Your hitbox is much smaller than your body — slip between bullets and stay alive.</p>
+        <div class="control-groups">
+          <div class="control-group">
+            <h4>IN COMBAT</h4>
+            ${ctrlRow("Move", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "Left stick")}
+            ${ctrlRow("Aim", "Mouse or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> (aim only)", "Right stick (aims only)")}
+            ${ctrlRow("Fire", "Left mouse button", "<kbd>RT</kbd>")}
+            ${ctrlRow("Dash (i-frames)", "<kbd>Space</kbd> or <kbd>Shift</kbd>", "<kbd>A</kbd>")}
+            ${ctrlRow("Blood Flask", "<kbd>Q</kbd>", "<kbd>B</kbd>")}
+            ${ctrlRow("Hellfire Flask", "<kbd>F</kbd>", "<kbd>LB</kbd>")}
+            ${ctrlRow("Inventory", "<kbd>I</kbd>", "<kbd>Y</kbd>")}
+            ${ctrlRow("Pause", "<kbd>Esc</kbd> or <kbd>P</kbd>", "<kbd>Start</kbd>")}
+          </div>
+          <div class="control-group">
+            <h4>MENUS &amp; OVERLAY</h4>
+            ${ctrlRow("Navigate", "Arrows or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "D-pad or left stick")}
+            ${ctrlRow("Confirm · Back", "<kbd>Enter</kbd> / <kbd>Space</kbd> · <kbd>Esc</kbd>", "<kbd>A</kbd> · <kbd>B</kbd>")}
+            ${ctrlRow("Overlay tabs", "<kbd>E</kbd> next · <kbd>Q</kbd> previous", "<kbd>RB</kbd>/<kbd>RT</kbd> next · <kbd>LB</kbd>/<kbd>LT</kbd> previous")}
+            ${ctrlRow("Auto Shoot · Aim Assist", "Options → Combat Assists", "ON by default · turn both OFF for full manual control")}
+          </div>
+        </div>
       </section>
-      <section class="panel">
+      <section class="panel howto-loop">
         <h3>THE LOOP</h3>
-        <ul class="howto-list">
-          <li><b>Descend.</b> Each circle of Hell is a branching map of 8 depths. Pick your path: fights, elites, markets, bonfires, caches, and the Warden at the top.</li>
-          <li><b>Dodge bullets, not geometry.</b> Enemy bullets are bright cubes. Dash gives brief invulnerability — dash <i>through</i> danger, not away from it.</li>
-          <li><b>Get loot.</b> Clear rooms to pick one of three items. Rarities go Common → Uncommon → Rare → Epic → Cursed. Cursed items are strong but carry a drawback.</li>
-          <li><b>Build a monster.</b> Every Heel has a unique signature weapon with its own perk, and weapon loot is always an upgrade of that weapon. Armor, trinkets and traits stack on top: crits, lifesteal, projectiles, pierce, dash builds — experiment.</li>
-          <li><b>Spend Ash.</b> Buy and sell at markets, then bring your loot home to The Block.</li>
-          <li><b>Campaign:</b> keep levels, gear and Ash across runs. Spend attribute points, raise Torment after each victory, unlock later circles.</li>
-          <li><b>Roguelike:</b> one life, no meta progression, pure skill. All three circles or nothing.</li>
-          <li><b>Die.</b> Death in campaign costs 20% of your carried Ash, nothing else. Death in roguelike costs everything.</li>
-        </ul>
+        <ol class="howto-steps">
+          <li><span class="step-num">1</span><div><b>Descend.</b><p>Each circle of Hell is a branching map of 8 depths. Pick your path: fights, elites, markets, bonfires, caches, and the Warden at the top.</p></div></li>
+          <li><span class="step-num">2</span><div><b>Survive.</b><p>Battle and elite rooms are timed onslaughts: enemies never stop spawning, and the gate opens when the timer hits 0:00. You do not have to kill everything — keep moving and stay alive. Boss rooms are kill-the-Warden instead.</p></div></li>
+          <li><span class="step-num">3</span><div><b>Loot.</b><p>Survive a room to pick one of three items. Rarities go Common → Uncommon → Rare → Epic → Cursed; Cursed items are stronger but carry a drawback. In campaign loot goes to your bag; in roguelike it applies to your Heel immediately.</p></div></li>
+          <li><span class="step-num">4</span><div><b>Build a monster.</b><p>Every Heel has a unique signature weapon with its own perk, and weapon loot is always an upgrade of that weapon. Armor, trinkets and traits stack on top: crits, lifesteal, projectiles, pierce, dash builds — experiment.</p></div></li>
+          <li><span class="step-num">5</span><div><b>Spend Ash.</b><p>Buy, sell and temper at markets and bonfires, then bring your loot home to The Block.</p></div></li>
+          <li><span class="step-num">6</span><div><b>Campaign or Roguelike.</b><p>Campaign keeps levels, gear and Ash across runs — spend attribute points, raise Torment after each victory, unlock later circles. Roguelike is one life with no meta progression, no XP, no levels and no bag: weapons replace your gun and armor/trinkets stack permanently on your Heel for that run. All three circles or nothing.</p></div></li>
+          <li><span class="step-num">7</span><div><b>Die.</b><p>Death in campaign costs 20% of your carried Ash, nothing else. Death in roguelike costs everything.</p></div></li>
+        </ol>
         <div class="mature-note"><b>18+ MATURE:</b> HELLCUBE is a dark, gory, foul-mouthed roguelike about cubes dismembering other cubes. It contains blood, gore, profanity and very bad decisions. It does not contain explicit sexual content.</div>
       </section>
     </div>
@@ -914,7 +1020,7 @@ export function howToScreenHtml(): string {
 export function optionsScreenHtml(o: { settings: Settings; campaignExists: boolean; confirmErase: boolean; gamepadConnected: boolean; gamepadName: string }): string {
   const s = o.settings;
   return `
-  <div class="screen info-screen">
+  <div class="screen info-screen options-screen">
     <header class="screen-head">
       <div>
         <div class="kicker">TUNE THE PIT</div>
@@ -923,35 +1029,39 @@ export function optionsScreenHtml(o: { settings: Settings; campaignExists: boole
       <div class="head-actions"><button class="btn btn-ghost" data-action="options-back" data-fid="options-back">← BACK</button></div>
     </header>
     <div class="options-grid">
-      <section class="panel">
-        <h3>AUDIO</h3>
-        <label class="opt-row"><span>Music volume</span><input class="opt-range" type="range" min="0" max="1" step="0.05" value="${s.music}" data-key="music" data-fid="opt-music" /><span class="opt-val">${Math.round(s.music * 100)}%</span></label>
-        <label class="opt-row"><span>SFX volume</span><input class="opt-range" type="range" min="0" max="1" step="0.05" value="${s.sfx}" data-key="sfx" data-fid="opt-sfx" /><span class="opt-val">${Math.round(s.sfx * 100)}%</span></label>
-        <button class="btn btn-block ${s.muted ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="muted" data-fid="opt-muted">MUTE ALL: ${s.muted ? "ON" : "OFF"}</button>
-        <h3>GAMEPLAY</h3>
-        <button class="btn btn-block ${s.shake ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="shake" data-fid="opt-shake">SCREEN SHAKE: ${s.shake ? "ON" : "OFF"}</button>
-        <button class="btn btn-block ${s.damageNumbers ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="damageNumbers" data-fid="opt-damage">DAMAGE NUMBERS: ${s.damageNumbers ? "ON" : "OFF"}</button>
-        <button class="btn btn-block ${s.showPerf ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="showPerf" data-fid="opt-perf">PERFORMANCE OVERLAY: ${s.showPerf ? "ON" : "OFF"}</button>
-        <p class="side-note">Overlay shows FPS, 1% / 0.1% lows, frame-time graph, CPU breakdown (simulation, cube building, GL submit, HUD/UI), cube count and which GPU is rendering.</p>
-        <h3>COMBAT ASSISTS</h3>
-        <button class="btn btn-block ${s.autoShoot ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="autoShoot" data-fid="opt-autoshoot">AUTO SHOOT: ${s.autoShoot ? "ON" : "OFF"}</button>
-        <p class="side-note">ON: fires automatically toward your aim. On a gamepad with the right stick idle, it locks onto the nearest enemy. OFF: the right stick only aims — you fire with RT (or LMB on mouse).</p>
-        <button class="btn btn-block ${s.aimAssist ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="aimAssist" data-fid="opt-aimassist">AIM ASSIST: ${s.aimAssist ? "ON" : "OFF"}</button>
-        <p class="side-note">ON: your aim gently bends toward enemies near the crosshair / stick direction. Turn BOTH assists OFF for fully manual aim and shooting. The right stick never fires on its own.</p>
-        <h3>DISPLAY</h3>
-        <button class="btn btn-block" data-action="opt-fullscreen" data-fid="opt-fullscreen">TOGGLE FULLSCREEN</button>
-      </section>
-      <section class="panel">
-        <h3>INPUT</h3>
-        <div class="opt-info"><span>Gamepad</span><b>${o.gamepadConnected ? `Connected — ${esc(o.gamepadName)}` : "Not detected. Press any button on the gamepad."}</b></div>
-        <p class="side-note">Keyboard + mouse and gamepad can be mixed freely. The interface switches its focus hints to the device you used last.</p>
-        <h3>SAVE DATA</h3>
-        <div class="opt-info"><span>Campaign</span><b>${o.campaignExists ? "Saved in this browser (localStorage)" : "None yet"}</b></div>
-        ${o.campaignExists ? `<button class="btn btn-danger btn-block" data-action="opt-erase" data-fid="opt-erase">${o.confirmErase ? "REALLY ERASE? CLICK AGAIN" : "ERASE CAMPAIGN"}</button>` : ""}
-        <p class="side-note">Progress is stored locally. Clearing browser data erases it. There is no account and nothing is sent anywhere.</p>
-        <h3>ABOUT</h3>
-        <p class="side-note">HELLCUBE is a cube-built bullet-hell roguelike. Every character, enemy, weapon, item and backdrop is assembled from cubes at runtime, and all sound is generated live.</p>
-      </section>
+      <div class="options-col">
+        <section class="panel opt-section">
+          <h3>AUDIO</h3>
+          ${sliderRow("Music volume", "music", s.music, "opt-music")}
+          ${sliderRow("SFX volume", "sfx", s.sfx, "opt-sfx")}
+          ${toggleBtn("Mute everything", "muted", s.muted, "opt-muted")}
+        </section>
+        <section class="panel opt-section">
+          <h3>GAMEPLAY</h3>
+          ${toggleBtn("Screen shake", "shake", s.shake, "opt-shake")}
+          ${toggleBtn("Damage numbers", "damageNumbers", s.damageNumbers, "opt-damage")}
+          ${toggleBtn("Performance overlay", "showPerf", s.showPerf, "opt-perf")}
+          <p class="opt-help">The overlay shows FPS, 1% / 0.1% lows, a frame-time graph, CPU breakdown (simulation, cube building, GL submit, HUD/UI), cube count and which GPU is rendering.</p>
+        </section>
+      </div>
+      <div class="options-col">
+        <section class="panel opt-section">
+          <h3>COMBAT ASSISTS</h3>
+          ${toggleBtn("Auto shoot", "autoShoot", s.autoShoot, "opt-autoshoot")}
+          <p class="opt-help">ON: fires automatically toward your aim; on a gamepad with the right stick idle it locks onto the nearest enemy. OFF: the right stick only aims — you fire with RT (or LMB on mouse).</p>
+          ${toggleBtn("Aim assist", "aimAssist", s.aimAssist, "opt-aimassist")}
+          <p class="opt-help">ON: your aim gently bends toward enemies near the crosshair or stick direction. Turn BOTH assists OFF for fully manual aim and shooting. The right stick never fires on its own.</p>
+        </section>
+        <section class="panel opt-section">
+          <h3>DISPLAY &amp; INPUT</h3>
+          <button class="btn btn-block opt-toggle is-off" data-action="opt-fullscreen" data-fid="opt-fullscreen"><span class="opt-toggle-label">Fullscreen</span><span class="toggle-pill neutral">⤢</span></button>
+          <div class="opt-info"><span>Gamepad</span><b>${o.gamepadConnected ? `Connected — ${esc(o.gamepadName)}` : "Not detected. Click the page once, then press a button on the pad."}</b></div>
+          <h3>SAVE DATA</h3>
+          <div class="opt-info"><span>Campaign</span><b>${o.campaignExists ? "Saved in this browser (localStorage)" : "None yet"}</b></div>
+          ${o.campaignExists ? `<button class="btn btn-danger btn-block" data-action="opt-erase" data-fid="opt-erase">${o.confirmErase ? "REALLY ERASE? CLICK AGAIN" : "ERASE CAMPAIGN"}</button>` : ""}
+          <p class="opt-help">Progress is stored locally in this browser. Clearing browser data erases it. Nothing is sent anywhere.</p>
+        </section>
+      </div>
     </div>
   </div>`;
 }
@@ -979,20 +1089,25 @@ export function overlayHtml(d: OverlayData): string {
   const run = d.run;
   const ch = getCharacter(run.characterId);
   let body = "";
+  const roguelike = run.mode === "roguelike";
   const tabs: [OverlayTab, string][] = [
     ["character", "CHARACTER"],
-    ["inventory", `INVENTORY (${run.inventory.items.length})`],
+    ...(roguelike ? [] : ([["inventory", `INVENTORY (${run.inventory.items.length})`]] as [OverlayTab, string][])),
     ["howto", "HOW TO PLAY"],
     ["options", "OPTIONS"],
   ];
+  const activeTab = roguelike && d.tab === "inventory" ? "character" : d.tab;
 
-  if (d.tab === "character") {
+  if (activeTab === "character") {
     body = characterSheetHtml({
       carrier: { characterId: run.characterId, traits: run.traits, baseAttrs: run.baseAttrs, attrPoints: run.attrPoints, level: run.level, xp: run.xp, equipment: run.equipment },
       stats: d.stats,
       mode: "run",
+      roguelike,
+      relics: run.relics,
+      flasks: run.inventory,
     });
-  } else if (d.tab === "inventory") {
+  } else if (activeTab === "inventory") {
     body = `
       <div class="inv-layout overlay-inv">
         <section class="inv-col">
@@ -1014,7 +1129,7 @@ export function overlayHtml(d: OverlayData): string {
   }
 
   const mod = run.roomModifier ? ROOM_MODIFIERS[run.roomModifier] : null;
-  const context = `${esc(getAct(run.act).name)} · Depth ${run.depth}/8 · ${esc(ch.name)} · Level ${run.level}${mod ? ` · <b style="color:${mod.color}">${mod.name}</b>` : ""}`;
+  const context = `${esc(getAct(run.act).name)} · Depth ${run.depth}/8 · ${esc(ch.name)}${roguelike ? ` · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}` : ` · Level ${run.level}`}${mod ? ` · <b style="color:${mod.color}">${mod.name}</b>` : ""}`;
   const abandonLabel = d.confirmAbandon ? "CLICK AGAIN TO ABANDON" : "ABANDON RUN";
   const abandonHint = run.mode === "campaign" ? "Abandon keeps your gear, levels and Ash." : "Abandon ends the roguelike run.";
 
@@ -1026,9 +1141,9 @@ export function overlayHtml(d: OverlayData): string {
           <span class="overlay-title">PAUSED</span>
           <span class="overlay-context">${context}</span>
         </div>
-        ${run.attrPoints > 0 ? `<span class="points-pill has">${run.attrPoints} ATTRIBUTE POINT${run.attrPoints > 1 ? "S" : ""} TO SPEND</span>` : ""}
+        ${!roguelike && run.attrPoints > 0 ? `<span class="points-pill has">${run.attrPoints} ATTRIBUTE POINT${run.attrPoints > 1 ? "S" : ""} TO SPEND</span>` : ""}
       </div>
-      <div class="overlay-tabs">${tabs.map(([id, label]) => `<button class="tab-btn ${d.tab === id ? "active" : ""}" data-action="overlay-tab" data-arg="${id}" data-fid="ov-tab-${id}">${label}</button>`).join("")}</div>
+      <div class="overlay-tabs">${tabs.map(([id, label]) => `<button class="tab-btn ${activeTab === id ? "active" : ""}" data-action="overlay-tab" data-arg="${id}" data-fid="ov-tab-${id}">${label}</button>`).join("")}</div>
       <div class="overlay-body">${body}</div>
       <div class="overlay-foot">
         <div class="overlay-foot-left">
@@ -1043,28 +1158,31 @@ export function overlayHtml(d: OverlayData): string {
 
 function howToBodyHtml(): string {
   return `
-    <div class="info-grid compact">
-      <section>
+    <div class="howto-layout overlay-howto">
+      <section class="howto-controls">
         <h3>CONTROLS</h3>
-        <table class="controls-table">
-          <tbody>
-            <tr><td>Move</td><td><kbd>WASD</kbd> / left stick</td></tr>
-            <tr><td>Aim &amp; Fire</td><td>Mouse + LMB / right stick or <kbd>RT</kbd> (auto-aims)</td></tr>
-            <tr><td>Dash</td><td><kbd>Space</kbd> / <kbd>A</kbd> — brief invulnerability</td></tr>
-            <tr><td>Blood / Hellfire</td><td><kbd>Q</kbd> / <kbd>B</kbd> · <kbd>F</kbd> / <kbd>LB</kbd></td></tr>
-            <tr><td>Inventory · Pause</td><td><kbd>I</kbd> / <kbd>Y</kbd> · <kbd>Esc</kbd> / <kbd>Start</kbd></td></tr>
-            <tr><td>Switch tabs (paused)</td><td><kbd>E</kbd> / <kbd>Q</kbd></td><td><kbd>RB</kbd> / <kbd>RT</kbd> next · <kbd>LB</kbd> / <kbd>LT</kbd> previous</td></tr>
-          </tbody>
-        </table>
+        <div class="control-groups">
+          <div class="control-group">
+            <h4>IN COMBAT</h4>
+            ${ctrlRow("Move · Aim", "<kbd>WASD</kbd> + mouse (or arrows)", "Left stick + right stick")}
+            ${ctrlRow("Fire · Dash", "<kbd>LMB</kbd> · <kbd>Space</kbd>", "<kbd>RT</kbd> · <kbd>A</kbd>")}
+            ${ctrlRow("Flasks", "<kbd>Q</kbd> Blood · <kbd>F</kbd> Hellfire", "<kbd>B</kbd> Blood · <kbd>LB</kbd> Hellfire")}
+            ${ctrlRow("Inventory · Pause", "<kbd>I</kbd> · <kbd>Esc</kbd>", "<kbd>Y</kbd> · <kbd>Start</kbd>")}
+            ${ctrlRow("Overlay tabs", "<kbd>E</kbd> next · <kbd>Q</kbd> previous", "<kbd>RB</kbd>/<kbd>RT</kbd> next · <kbd>LB</kbd>/<kbd>LT</kbd> previous")}
+          </div>
+        </div>
+        <p class="opt-help">Aim with the stick or mouse and it never fires on its own. Auto Shoot fires for you (and auto-targets on gamepad); turn both assists off in Options for full manual control.</p>
       </section>
-      <section>
+      <section class="howto-tips">
         <h3>TIPS</h3>
         <ul class="howto-list">
+          <li>Survive rooms are timed: watch the SURVIVE clock, not the enemy count — they keep coming until 0:00.</li>
           <li>Your hitbox is tiny. Slip between bullets instead of running from them.</li>
           <li>Dash <i>through</i> attacks — you are invulnerable for the whole dash.</li>
           <li>Elites drop better loot and more Ash. Their crowns glow.</li>
-          <li>Pillars and walls stop bullets. Use them, but do not get cornered.</li>
-          <li>Pick two traits and stack synergies: crit, lifesteal, projectiles, pierce.</li>
+          <li>Walls and pillars stop bullets and line of sight. Enemies path around them; use them.</li>
+          <li>Each Heel's signature weapon defines the build: stack crits, fire rate, projectiles, lifesteal.</li>
+          <li>Roguelike has no XP, levels or bag: every item you take immediately and permanently changes your Heel for that run.</li>
         </ul>
       </section>
     </div>`;
@@ -1074,37 +1192,47 @@ function optionsBodyHtml(o: { settings: Settings; campaignExists: boolean; confi
   const s = o.settings;
   return `
     <div class="options-grid compact">
-      <section>
-        <h3>AUDIO</h3>
-        <label class="opt-row"><span>Music</span><input class="opt-range" type="range" min="0" max="1" step="0.05" value="${s.music}" data-key="music" data-fid="ov-opt-music" /><span class="opt-val">${Math.round(s.music * 100)}%</span></label>
-        <label class="opt-row"><span>SFX</span><input class="opt-range" type="range" min="0" max="1" step="0.05" value="${s.sfx}" data-key="sfx" data-fid="ov-opt-sfx" /><span class="opt-val">${Math.round(s.sfx * 100)}%</span></label>
-        <button class="btn btn-block ${s.muted ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="muted" data-fid="ov-opt-muted">MUTE ALL: ${s.muted ? "ON" : "OFF"}</button>
-        <h3>GAMEPLAY</h3>
-        <button class="btn btn-block ${s.shake ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="shake" data-fid="ov-opt-shake">SCREEN SHAKE: ${s.shake ? "ON" : "OFF"}</button>
-        <button class="btn btn-block ${s.damageNumbers ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="damageNumbers" data-fid="ov-opt-damage">DAMAGE NUMBERS: ${s.damageNumbers ? "ON" : "OFF"}</button>
-        <button class="btn btn-block ${s.showPerf ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="showPerf" data-fid="ov-opt-perf">PERFORMANCE OVERLAY: ${s.showPerf ? "ON" : "OFF"}</button>
-        <h3>COMBAT ASSISTS</h3>
-        <button class="btn btn-block ${s.autoShoot ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="autoShoot" data-fid="ov-opt-autoshoot">AUTO SHOOT: ${s.autoShoot ? "ON" : "OFF"}</button>
-        <button class="btn btn-block ${s.aimAssist ? "btn-primary" : ""}" data-action="opt-toggle" data-arg="aimAssist" data-fid="ov-opt-aimassist">AIM ASSIST: ${s.aimAssist ? "ON" : "OFF"}</button>
-        <p class="side-note">Auto Shoot fires for you (and auto-targets on gamepad with the right stick idle). Aim Assist bends your aim toward nearby enemies. Disable both to aim and shoot fully manually.</p>
-        <button class="btn btn-block" data-action="opt-fullscreen" data-fid="ov-opt-fullscreen">TOGGLE FULLSCREEN</button>
-      </section>
-      <section>
-        <h3>INPUT &amp; SAVE</h3>
-        <div class="opt-info"><span>Gamepad</span><b>${o.gamepadConnected ? esc(o.gamepadName) : "Not detected"}</b></div>
-        <div class="opt-info"><span>Campaign</span><b>${o.campaignExists ? "Saved locally" : "None yet"}</b></div>
-        <h3>CONTROLS</h3>
-        <table class="controls-table">
-          <tbody>
-            <tr><td>Move / Aim</td><td><kbd>WASD</kbd> + mouse · left stick + right stick</td></tr>
-            <tr><td>Fire</td><td><kbd>LMB</kbd> · <kbd>RT</kbd> (aiming never fires)</td></tr>
-            <tr><td>Dash</td><td><kbd>Space</kbd> / <kbd>A</kbd></td></tr>
-            <tr><td>Blood / Hellfire</td><td><kbd>Q</kbd> / <kbd>B</kbd> · <kbd>F</kbd> / <kbd>LB</kbd></td></tr>
-            <tr><td>Inventory / Pause</td><td><kbd>I</kbd> / <kbd>Y</kbd> · <kbd>Esc</kbd> / <kbd>Start</kbd></td></tr>
-            <tr><td>Switch tabs (paused)</td><td><kbd>E</kbd> <kbd>Q</kbd> · <kbd>RB</kbd> <kbd>RT</kbd> next, <kbd>LB</kbd> <kbd>LT</kbd> previous</td></tr>
-          </tbody>
-        </table>
-      </section>
+      <div class="options-col">
+        <section class="opt-section">
+          <h3>AUDIO</h3>
+          ${sliderRow("Music", "music", s.music, "ov-opt-music")}
+          ${sliderRow("SFX", "sfx", s.sfx, "ov-opt-sfx")}
+          ${toggleBtn("Mute everything", "muted", s.muted, "ov-opt-muted")}
+        </section>
+        <section class="opt-section">
+          <h3>GAMEPLAY</h3>
+          ${toggleBtn("Screen shake", "shake", s.shake, "ov-opt-shake")}
+          ${toggleBtn("Damage numbers", "damageNumbers", s.damageNumbers, "ov-opt-damage")}
+          ${toggleBtn("Performance overlay", "showPerf", s.showPerf, "ov-opt-perf")}
+        </section>
+        <section class="opt-section">
+          <h3>COMBAT ASSISTS</h3>
+          ${toggleBtn("Auto shoot", "autoShoot", s.autoShoot, "ov-opt-autoshoot")}
+          ${toggleBtn("Aim assist", "aimAssist", s.aimAssist, "ov-opt-aimassist")}
+          <p class="opt-help">Auto Shoot fires for you (and auto-targets on gamepad with the right stick idle). Aim Assist bends your aim toward nearby enemies. Disable both to aim and shoot fully manually.</p>
+        </section>
+      </div>
+      <div class="options-col">
+        <section class="opt-section">
+          <h3>DISPLAY &amp; SAVE</h3>
+          <button class="btn btn-block opt-toggle is-off" data-action="opt-fullscreen" data-fid="ov-opt-fullscreen"><span class="opt-toggle-label">Fullscreen</span><span class="toggle-pill neutral">⤢</span></button>
+          <div class="opt-info"><span>Gamepad</span><b>${o.gamepadConnected ? esc(o.gamepadName) : "Not detected"}</b></div>
+          <div class="opt-info"><span>Campaign</span><b>${o.campaignExists ? "Saved locally" : "None yet"}</b></div>
+        </section>
+        <section class="opt-section">
+          <h3>QUICK CONTROLS</h3>
+          <table class="controls-table">
+            <tbody>
+              <tr><td>Move / Aim</td><td><kbd>WASD</kbd> + mouse · left stick + right stick</td></tr>
+              <tr><td>Fire</td><td><kbd>LMB</kbd> · <kbd>RT</kbd> (aiming never fires)</td></tr>
+              <tr><td>Dash</td><td><kbd>Space</kbd> · <kbd>A</kbd></td></tr>
+              <tr><td>Blood / Hellfire</td><td><kbd>Q</kbd> / <kbd>B</kbd> · <kbd>F</kbd> / <kbd>LB</kbd></td></tr>
+              <tr><td>Inventory / Pause</td><td><kbd>I</kbd> / <kbd>Y</kbd> · <kbd>Esc</kbd> / <kbd>Start</kbd></td></tr>
+              <tr><td>Switch tabs (paused)</td><td><kbd>E</kbd> <kbd>Q</kbd> · <kbd>RB</kbd> <kbd>RT</kbd> next, <kbd>LB</kbd> <kbd>LT</kbd> previous</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
     </div>`;
 }
 

@@ -229,3 +229,32 @@ export function heroIconHtml(pal: { body: number; armor: number; accent: number;
   const h = (n: number): string => n.toString(16).padStart(6, "0");
   return `<canvas class="${cls}" data-icon="hero" data-body="${h(pal.body)}" data-armor="${h(pal.armor)}" data-accent="${h(pal.accent)}" data-glow="${h(pal.glow)}" data-skin="${h(pal.skin)}" width="64" height="64"></canvas>`;
 }
+
+// ---------------------------------------------------------------------------
+// Generated reference art (build-time optimized thumbnails in assets/art/).
+// Each portrait keeps the voxel canvas as fallback: if the image is missing,
+// onerror removes it and the cube icon underneath stays visible.
+// ---------------------------------------------------------------------------
+const CHAR_ART: Record<string, string> = {
+  heel: "char-heel.jpg",
+  butcher: "char-butcher.jpg",
+  knife: "char-knife.jpg",
+  preacher: "char-preacher.jpg",
+  sack: "char-sack.jpg",
+  gravedigger: "char-gravedigger.jpg",
+};
+
+/** URL of a Heel's portrait art (see scripts/gen-art.ts). */
+export function charArtUrl(charId: string): string {
+  return `./assets/art/${CHAR_ART[charId] ?? "char-heel.jpg"}`;
+}
+
+/** An absolutely positioned image that covers its wrapper and silently disappears if missing. */
+export function artOverlay(url: string, alt = ""): string {
+  return `<img class="art-overlay" src="${url}" alt="${alt}" loading="lazy" onerror="this.remove()" />`;
+}
+
+/** Character portrait: generated art on top of the voxel hero icon fallback. */
+export function heroPortraitHtml(charId: string, pal: { body: number; armor: number; accent: number; glow: number; skin: number }, cls = "icon"): string {
+  return `<span class="art-wrap">${heroIconHtml(pal, cls)}${artOverlay(charArtUrl(charId))}</span>`;
+}

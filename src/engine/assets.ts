@@ -1,6 +1,8 @@
 import { LayoutId, shellKey } from "../game/layout";
 import { decodeShell } from "../game/shell";
 import { loadIconModels } from "../ui/icons";
+import { decodeAudioPack } from "./audioPack";
+import type { AudioPackAsset } from "./audio";
 
 export interface ShellManifestEntry {
   file: string;
@@ -8,11 +10,20 @@ export interface ShellManifestEntry {
   bytes: number;
 }
 
+export interface AudioManifestInfo {
+  file: string;
+  count: number;
+  bytes: number;
+  codec: string;
+  assets: Record<string, { kind: string; loop: boolean; gain: number; codec: number; bytes: number }>;
+}
+
 export interface AssetManifest {
   version: number;
   generator: string;
   shells: Record<string, ShellManifestEntry>;
   icons: { file: string; models: number; boxes: number; bytes: number };
+  audio?: AudioManifestInfo | null;
 }
 
 /**
@@ -29,6 +40,11 @@ export class AssetLibrary {
   shellsExpected = 0;
   iconsBinary = false;
   iconsModels = 0;
+  /** Baked audio pack entries (empty when no audio-src files were compiled yet). */
+  audioPack: AudioPackAsset[] = [];
+  audioLoaded = false;
+  audioBytes = 0;
+  audioExpected = 0;
   base = "./assets/";
 
   async load(base = "./assets/"): Promise<void> {
@@ -60,6 +76,25 @@ export class AssetLibrary {
           this.iconsModels = ok ? manifest.icons?.models ?? 0 : 0;
         }),
       );
+      const audioInfo = manifest.audio;
+      if (audioInfo && audioInfo.file) {
+        this.audioExpected = audioInfo.count ?? 0;
+        jobs.push(
+          (async () => {
+            try {
+              const r = await fetch(`${base}${audioInfo.file}`, { cache: "force-cache" });
+              if (!r.ok) return;
+              const entries = decodeAudioPack(await r.arrayBuffer());
+              if (!entries || entries.length === 0) return;
+              this.audioPack = entries.map((e) => ({ id: e.id, kind: e.kind, loop: e.loop, gain: e.gain, codec: e.codec, bytes: e.bytes }));
+              this.audioBytes = audioInfo.bytes ?? 0;
+              this.audioLoaded = true;
+            } catch {
+              // No pack: the audio engine keeps using its procedural synth.
+            }
+          })(),
+        );
+      }
       await Promise.allSettled(jobs);
     } catch {
       // No baked assets available: runtime fallbacks are used.
@@ -72,7 +107,7 @@ export class AssetLibrary {
 
   get summary(): string {
     const files = this.manifest ? Object.keys(this.manifest.shells).length : 0;
-    return `shells ${this.shellsLoaded}/${this.shellsExpected} · icons=${this.iconsBinary ? `binary(${this.iconsModels})` : "fallback"} · manifest=${files ? files + " shells" : "none"}`;
+    return `shells ${this.shellsLoaded}/${this.shellsExpected} · icons=${this.iconsBinary ? `binary(${this.iconsModels})` : "fallback"} · audio=${this.audioLoaded ? `${this.audioPack.length} baked` : "procedural"} · manifest=${files ? files + " shells" : "none"}`;
   }
 }
 
