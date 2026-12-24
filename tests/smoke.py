@@ -256,6 +256,23 @@ def main():
               return { t0, t1: a.timeLeft, purge: a.purge, goal: a.purgeGoal, phase: a.phase };
             }""")
             check("survival: kills fill the purge meter and burn seconds off the timer", purge["phase"] == "fighting" and purge["purge"] == 0 and purge["t1"] < purge["t0"] - 2, str(purge))
+            # Those kills granted enough XP for a level-up: a mandatory attribute modal must open and pause combat.
+            check("level-up: campaign level-up opens a mandatory attribute modal", wait_until(lambda: ev("__HC__.overlay?.levelUp") is True and page.locator(".levelup-panel").count() == 1))
+            lv_points = ev("__HC__.run.attrPoints")
+            lv_sum_before = ev("Object.values(__HC__.run.baseAttrs).reduce((a, b) => a + b, 0)")
+            check("level-up: no attribute is assigned automatically", lv_points > 0 and ev("__HC__.arena.time") > 0)
+            key("Escape")
+            check("level-up: Escape cannot dismiss the modal without spending", ev("__HC__.overlay?.levelUp") is True)
+            arena_t0 = ev("__HC__.arena.time")
+            time.sleep(0.4)
+            check("level-up: combat stays paused while the modal is open", abs(ev("__HC__.arena.time") - arena_t0) < 0.05)
+            for _ in range(lv_points):
+                page.locator(".levelup-attr:not([disabled])").first.click()
+                frames(2)
+                time.sleep(0.08)
+            check("level-up: player-chosen attributes increase by exactly the points spent", ev("__HC__.run.attrPoints") == 0 and ev("Object.values(__HC__.run.baseAttrs).reduce((a, b) => a + b, 0)") == lv_sum_before + lv_points)
+            click('[data-action="levelup-continue"]')
+            check("level-up: Continue closes the modal and resumes combat", wait_until(lambda: ev("__HC__.overlay") is None) and screen() == "combat")
             # Fast-forward the survival timer: the remaining pack is purged and the portal opens.
             ev("__HC__.arena.devSetTimer(0.05)")
             dev("tick 4")

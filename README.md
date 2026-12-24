@@ -11,8 +11,8 @@ Everything you see in combat is assembled from cubes (WebGL2). Static arena shel
 ## What is in the game (v0.1)
 
 - **Two modes**
-  - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, spend attribute points in The Block, unlock later circles, and raise **Torment** after every victory for extra difficulty.
-  - **Roguelike Run** — pick a Heel, no meta progression, **no XP, no levels and no bag**: every item you take immediately changes your Heel for that run (weapons replace your gun, armor and trinkets stack permanently). Clear all three circles or lose everything.
+  - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, unlock later circles, and raise **Torment** after every victory for extra difficulty. Every level-up opens a mandatory attribute-choice modal and pauses combat: nothing is assigned automatically, the player picks which stat to raise.
+  - **Roguelike Run** — pick a Heel, no meta progression, **no XP, no levels and no bag**: every item you take immediately changes your Heel for that run (weapons replace your gun, armor and trinkets stack permanently). **Ash** is run-only currency spent at markets (items, flasks, Blood Bath heals) and also powers the Gravedigger's Bone Picker (+1% damage per 20 Ash carried, up to +60%). Clear all three circles or lose everything.
 - **6 playable Heels**, each with a passive, a palette and a **unique signature weapon** that defines how they build:
 
 | Heel | Passive | Signature weapon & perk |

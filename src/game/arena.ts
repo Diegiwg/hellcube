@@ -289,6 +289,8 @@ export interface ArenaHooks {
   rumble: (strong: number, weak: number, ms: number) => void;
   onCleared: () => void;
   onDeath: () => void;
+  /** Campaign level-up: the app opens the attribute-choice modal while combat pauses. */
+  onLevelUp?: (levels: number) => void;
 }
 
 const BLOOD_HEXES = [0x5c0a12, 0x6e0d16, 0x470810, 0x7a1018];
@@ -2737,6 +2739,7 @@ export class Arena {
       }
       this.hooks.sfx("levelup");
       this.hooks.rumble(0.35, 0.3, 120);
+      this.hooks.onLevelUp?.(leveled);
     }
   }
 

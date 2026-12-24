@@ -1301,6 +1301,39 @@ export function overlayHtml(d: OverlayData): string {
   </div>`;
 }
 
+export function levelUpHtml(o: { run: RunState; stats: BuildStats }): string {
+  const run = o.run;
+  const ch = getCharacter(run.characterId);
+  const points = run.attrPoints;
+  const cards = ATTRS.map((a) => {
+    const info = ATTR_INFO[a];
+    const base = run.baseAttrs[a];
+    const bonus = ch.attrBonus[a] ?? 0;
+    const total = o.stats.attrs[a];
+    const maxed = base >= ATTR_MAX;
+    return `<button class="levelup-attr ${maxed ? "maxed" : ""}" data-action="levelup-attr" data-arg="${a}" data-fid="levelup-attr-${a}" ${points <= 0 || maxed ? "disabled" : ""}>
+      <span class="la-tag">+1</span>
+      <span class="la-name">${info.name}</span>
+      <span class="la-value">${total}<small>${bonus ? ` (${base} +${bonus})` : ""}</small></span>
+      <span class="la-desc">${esc(info.desc)}</span>
+    </button>`;
+  }).join("");
+  return `
+  <div class="overlay-backdrop levelup-backdrop">
+    <div class="overlay-panel levelup-panel" role="dialog" aria-modal="true" aria-label="Level up">
+      <div class="levelup-head">
+        <div class="kicker">CAMPAIGN · LEVEL ${run.level}</div>
+        <h2>LEVEL UP!</h2>
+        <p class="levelup-sub">${points > 0 ? `You have <b>${points}</b> attribute point${points > 1 ? "s" : ""} to spend. Pick what to raise — nothing is assigned automatically.` : "All points spent. Back to the pit."}</p>
+      </div>
+      <div class="levelup-attrs">${cards}</div>
+      <div class="levelup-foot">
+        ${points <= 0 ? `<button class="btn btn-primary btn-lg" data-action="levelup-continue" data-fid="levelup-continue" data-primary>CONTINUE</button>` : `<span class="levelup-hint">Choose an attribute to increase by +1${points > 1 ? ` (${points} points left)` : ""}</span>`}
+      </div>
+    </div>
+  </div>`;
+}
+
 function howToBodyHtml(): string {
   return `
     <div class="howto-layout overlay-howto">

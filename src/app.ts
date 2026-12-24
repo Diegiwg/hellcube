@@ -58,6 +58,7 @@ import {
   rewardScreenHtml,
   rlPreviewHtml,
   roguelikeScreenHtml,
+  levelUpHtml,
   eventScreenHtml,
   shopScreenHtml,
   titleScreenHtml,
@@ -68,6 +69,8 @@ type Screen = "title" | "create" | "roguelike" | "hub" | "map" | "reward" | "sho
 
 interface OverlayState {
   tab: OverlayTab;
+  /** Mandatory attribute-choice modal shown on campaign level-up. */
+  levelUp?: boolean;
 }
 
 const ROMAN = ["I", "II", "III"];
@@ -511,12 +514,13 @@ export class App {
     document.body.classList.toggle("using-gamepad", frame.device === "gamepad");
     // Gamepad Start toggles pause: closes the overlay from anywhere, or acts as back on menus.
     if (frame.device === "gamepad" && frame.pausePressed) {
-      if (this.overlay) this.closeOverlay();
-      else this.handleBack();
+      if (this.overlay) {
+        if (!this.overlay.levelUp) this.closeOverlay();
+      } else this.handleBack();
       return;
     }
     // Overlay tabs: cycle with gamepad RB/RT (next) and LB/LT (previous), or E / Q on keyboard.
-    if (this.overlay && (frame.tabNextPressed || frame.tabPrevPressed)) {
+    if (this.overlay && !this.overlay.levelUp && (frame.tabNextPressed || frame.tabPrevPressed)) {
       const order: OverlayTab[] = this.overlayTabs();
       const idx = Math.max(0, order.indexOf(this.overlay.tab));
       const next = order[(idx + (frame.tabNextPressed ? 1 : -1) + order.length) % order.length];
@@ -539,7 +543,8 @@ export class App {
 
   private handleBack(): void {
     if (this.overlay) {
-      this.closeOverlay();
+      // The level-up modal requires spending all attribute points first.
+      if (!this.overlay.levelUp) this.closeOverlay();
       return;
     }
     switch (this.screen) {
@@ -704,7 +709,9 @@ export class App {
       return;
     }
     const run = this.run;
-    const html = overlayHtml({
+    const html = this.overlay.levelUp
+      ? levelUpHtml({ run, stats: this.runStats() })
+      : overlayHtml({
       tab: this.overlay.tab,
       run,
       stats: this.runStats(),
@@ -713,9 +720,9 @@ export class App {
       settings: this.settings,
       campaignExists: !!this.campaign,
       confirmErase: this.confirmErase,
-      gamepadConnected: this.input.gamepadConnected,
-      gamepadName: this.input.gamepadName,
-    });
+          gamepadConnected: this.input.gamepadConnected,
+          gamepadName: this.input.gamepadName,
+        });
     const existing = this.overlayRoot.querySelector(".overlay-panel") as HTMLElement | null;
     if (existing) {
       // Update the existing panel in place: no fade/pop replay, no flicker, scroll stays put.
@@ -1144,6 +1151,7 @@ export class App {
       rumble: (s, w, m) => this.input.rumble(s, w, m),
       onCleared: () => this.onArenaCleared(),
       onDeath: () => this.onArenaDeath(),
+      onLevelUp: () => this.openLevelUp(),
     });
     arena.god = this.debug.god;
     arena.autoShoot = this.settings.autoShoot;
@@ -1312,6 +1320,16 @@ export class App {
   // -------------------------------------------------------------------------
   // Overlay (pause / inventory / character)
   // -------------------------------------------------------------------------
+
+  /** Opens the mandatory level-up attribute picker (campaign only). */
+  private openLevelUp(): void {
+    if (!this.run || this.run.mode !== "campaign" || this.run.attrPoints <= 0) return;
+    this.overlay = { tab: "character", levelUp: true };
+    this.confirmAbandon = false;
+    this.focusEl = null;
+    const attr = ATTRS.find((a) => this.run!.baseAttrs[a] < ATTR_MAX);
+    this.renderOverlay(attr ? `levelup-attr-${attr}` : "levelup-continue");
+  }
 
   private openOverlay(tab: OverlayTab): void {
     if (!this.run) return;
@@ -1876,7 +1894,31 @@ export class App {
       }
 
       // ----- Overlay -----
+      case "levelup-attr": {
+        if (!this.run || !this.overlay?.levelUp) break;
+        if (spendAttrPoint(this.run, arg as Attr)) {
+          this.sfx("equip");
+          if (this.arena) this.arena.refreshStats();
+          this.afterStateChange();
+          if (this.run.attrPoints > 0) {
+            const next = ATTRS.find((a) => this.run!.baseAttrs[a] < ATTR_MAX);
+            this.renderOverlay(next ? `levelup-attr-${next}` : "levelup-continue");
+          } else {
+            this.renderOverlay("levelup-continue");
+          }
+        } else {
+          this.sfx("denied");
+        }
+        break;
+      }
+      case "levelup-continue":
+        if (this.run && this.overlay?.levelUp && this.run.attrPoints <= 0) {
+          this.sfx("confirm");
+          this.closeOverlay();
+        }
+        break;
       case "overlay-close":
+        if (this.overlay?.levelUp) break;
         this.closeOverlay();
         break;
       case "overlay-tab":
