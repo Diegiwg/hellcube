@@ -734,8 +734,11 @@ def main():
     check("bosses defeated across acts (campaign: 3)", st.get("bosses", 0) >= (3 if args.mode == "campaign" else 3), st.get("bosses"))
     check("level-ups opened the mandatory modal and spent points", args.mode == "roguelike" or (st.get("levelups", 0) > 0 and st.get("attr_spent", 0) > 0 and final.get("run", {}).get("attrPoints") == 0),
           f"levelups={st.get('levelups')} spent={st.get('attr_spent')} left={final.get('run', {}).get('attrPoints')}")
-    check("observed player/enemy animations and VFX", all(st.get("anim", {}).values()),
-          str(st.get("anim")))
+    anim = st.get("anim", {})
+    # Ember Rain / floor hazards only appear with a random room modifier, so they are optional.
+    required_anim = ["walk", "dash", "shoot_kick", "spawning_telegraph", "boss_pattern", "boss_cast_telegraph", "particles", "decals", "floaters"]
+    check("observed player/enemy animations and VFX", all(anim.get(k) for k in required_anim),
+          f"flags={anim}")
     check("baked audio pack loaded and unlocked", audio.get("mode") == "pack" and audio.get("decoded") == 28 and audio.get("ctx") == "running",
           f"mode={audio.get('mode')} decoded={audio.get('decoded')} ctx={audio.get('ctx')}")
     check("combat/UI sound events fired", len(sfx) >= 8 and sfx.get("shoot", 0) > 0 and sfx.get("kill", 0) > 0 and sfx.get("levelup", 0) > 0,
