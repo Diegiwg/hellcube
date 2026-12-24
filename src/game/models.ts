@@ -65,6 +65,44 @@ function getModel(id: string): CompiledModel | undefined {
   return MODELS.get(id);
 }
 
+/** Palette roles for arena props, resolved from the current act palette (cached). */
+export function arenaRoles(act: ActDef): Uint32Array {
+  const key = `a:${act.id}`;
+  let r = roleCache.get(key);
+  if (!r) {
+    const p = act.palette;
+    const glow = hexOfRgb(p.glow);
+    r = makeRoles({ body: p.wallA, armor: p.wallB, accent: p.trim, glow: p.torch, skin: p.wallTop, bone: 0xd9cdb4, tint: p.abyss, core: glow });
+    roleCache.set(key, r);
+  }
+  return r;
+}
+
+const NONE_ROLES = makeRoles({ body: 0x8a8a8a, armor: 0x555555, accent: 0xd9a441, glow: 0xffd24a, skin: 0xd9c8b0, bone: 0xd9cdb4, tint: 0x8a8a8a, core: 0xffd24a });
+
+/** Draws a data-driven VFX/power model sampled at normalized time t01 (0..1). */
+export function drawVfx(r: CubeSink, id: string, x: number, z: number, t01: number, y = 0, scale = 1): void {
+  const m = getModel(id);
+  if (!m) return;
+  const anim = m.anims[0];
+  drawModelDef(r, m, { x, z, yaw: 0, roles: NONE_ROLES, anim: anim?.name, time: Math.max(0, Math.min(1, t01)) * (anim?.duration ?? 1), yOffset: y, scale });
+}
+
+/** Data-driven signature weapon models (edited in the modeler); legacy ids map to their signature rig. */
+const WEAPON_MODEL: Record<string, string> = {
+  hellnail: "wpn_hellnail",
+  meatgrinder: "wpn_meatgrinder",
+  whisk: "wpn_whisk",
+  sermon: "wpn_sermon",
+  deadweight: "wpn_deadweight",
+  bonepicker: "wpn_bonepicker",
+  nailgun: "wpn_hellnail",
+  scattergun: "wpn_meatgrinder",
+  repeater: "wpn_whisk",
+  handcannon: "wpn_deadweight",
+  hexorb: "wpn_sermon",
+};
+
 const ELITE_HEX: Record<EliteMod, number> = {
   frenzied: 0xff7a3a,
   armored: 0x8fb4ff,
@@ -129,11 +167,16 @@ function shadow(r: CubeSink, x: number, z: number, size: number): void {
 // ===========================================================================
 
 function flame(r: CubeSink, x: number, y: number, z: number, hex: number, time: number, scale: number): void {
-  const f1 = 1 + Math.sin(time * 9 + x * 3.1) * 0.14;
-  const f2 = 1 + Math.sin(time * 12 + z * 2.3 + 1) * 0.2;
-  r.cube(x, y + 0.1 * scale, z, 0.36 * scale, 0.4 * scale * f1, 0.36 * scale, rgb(hex), time * 0.7, 1);
-  r.cube(x + 0.04 * scale, y + 0.4 * scale * f1, z - 0.03 * scale, 0.24 * scale, 0.32 * scale * f2, 0.24 * scale, shadeHex(hex, 1.5), time * 1.1, 1);
-  r.cube(x - 0.05 * scale, y + 0.62 * scale * f1 * f2, z + 0.02 * scale, 0.13 * scale, 0.22 * scale, 0.13 * scale, mixHex(hex, 0xffffff, 0.65), time * 1.4, 1);
+  // Data-driven arena flame prop (editable in the modeler).
+  const key = `fl:${hex}`;
+  let roles = roleCache.get(key);
+  if (!roles) {
+    roles = makeRoles({ body: 0x553e4a, armor: 0x3a2a33, accent: 0x9c6e42, glow: hex, skin: 0x6b505c, bone: 0xd9cdb4, tint: hex, core: hex });
+    roleCache.set(key, roles);
+  }
+  const m = getModel("prop_flame");
+  if (m) drawModelDef(r, m, { x, z, yOffset: y, yaw: time * 0.6, time, scale: scale * 1.55, roles });
+  else r.cube(x, y + 0.1 * scale, z, 0.36 * scale, 0.4 * scale, 0.36 * scale, rgb(hex), time, 1);
 }
 
 function drawBackdrop(r: CubeSink, act: ActDef): void {
@@ -505,17 +548,12 @@ export function drawPortal(r: CubeSink, x: number, z: number, t: number, time: n
 export function drawPickups(r: CubeSink, pickups: Pickup[], time: number): void {
   for (const pk of pickups) {
     if (pk.dead) continue;
-    const bob = Math.sin(time * 4 + pk.age * 5) * 0.08;
     if (pk.kind === "ash") {
       r.cube(pk.x, 0.042, pk.z, 0.26, 0.012, 0.26, rgb(0x060406), 0, 0);
-      r.cube(pk.x, 0.42 + bob, pk.z, 0.2, 0.2, 0.2, rgb(0xffd24a), time * 3 + pk.age, 0.95);
-      r.cube(pk.x, 0.42 + bob, pk.z, 0.1, 0.27, 0.1, rgb(0xfff0a0), time * 3 + pk.age, 1);
+      drawVfx(r, "obj_ash", pk.x, pk.z, ((time + pk.age) % 1.6) / 1.6, 0.42);
     } else {
       r.cube(pk.x, 0.042, pk.z, 0.36, 0.012, 0.36, rgb(0x060406), 0, 0);
-      const s = 0.3 + 0.03 * Math.sin(time * 6 + pk.age);
-      r.cube(pk.x, 0.45 + bob, pk.z, s, s, s, rgb(0xff4d6a), time * 1.5, 0.85);
-      r.cube(pk.x, 0.45 + bob, pk.z, s * 0.42, s * 0.42, s * 1.1, rgb(0xffe0e6), 0, 1);
-      r.cube(pk.x, 0.45 + bob, pk.z, s * 1.1, s * 0.42, s * 0.42, rgb(0xffe0e6), 0, 1);
+      drawVfx(r, "obj_heart", pk.x, pk.z, ((time + pk.age) % 1.2) / 1.2, 0.45);
     }
   }
 }
@@ -704,14 +742,18 @@ export function drawPlayer(
   const moving = Math.hypot(p.vx, p.vz) > 0.7;
   shadow(r, p.x, p.z, 0.95);
 
-  // Data-driven Heel model with idle / walk / dash animations.
+  // Data-driven Heel model with idle / walk / dash / shoot animations.
   const model = getModel(`heel_${ch.id}`) ?? getModel("heel_heel");
+  const shooting = p.weaponKick > 0.08 && p.dashT <= 0;
   if (model) {
     let anim = "idle";
     let at = time;
     if (p.dashT > 0) {
       anim = "dash";
       at = 0;
+    } else if (shooting && model.anims.some((a) => a.name === "shoot")) {
+      anim = "shoot";
+      at = (1 - p.weaponKick) * 0.24;
     } else if (moving) {
       anim = "walk";
       at = ((p.walkPhase / TAU) % 1) * 0.62;
@@ -725,11 +767,32 @@ export function drawPlayer(
     m.add(0, 1.14 + bob, 0.02, 0.36, 0.34, 0.34, pal.skin, 0, flash);
   }
 
-  // Weapon in the right hand (procedural per archetype, with recoil + bob).
-  const m = useModel(r, p.x, p.z, p.yaw);
-  const kick = p.weaponKick * 0.09;
+  // Data-driven weapon rig in the right hand (animated recoil + bob).
+  const roles = heelRoles(ch);
   const bobY = moving ? Math.abs(Math.sin(p.walkPhase)) * 0.035 : Math.sin(time * 2.4) * 0.02;
-  drawWeapon(m, weapon, kick, pal, time, p.weaponKick, bobY);
+  const lx = 0.46;
+  const lz = 0.56 - p.weaponKick * 0.09;
+  const cy = Math.cos(p.yaw);
+  const sy = Math.sin(p.yaw);
+  const wx = p.x + lx * cy + lz * sy;
+  const wz = p.z - lx * sy + lz * cy;
+  const wModel = getModel(WEAPON_MODEL[weapon.archetype] ?? "");
+  if (wModel) {
+    drawModelDef(r, wModel, {
+      x: wx,
+      z: wz,
+      yaw: p.yaw,
+      roles,
+      anim: shooting ? "shoot" : "idle",
+      time: shooting ? (1 - p.weaponKick) * 0.24 : time + p.idleSeed,
+      flash,
+    });
+  } else {
+    // Procedural fallback when a weapon rig is missing.
+    const m = useModel(r, p.x, p.z, p.yaw);
+    drawWeapon(m, weapon, p.weaponKick * 0.09, pal, time, p.weaponKick, bobY);
+  }
+  void bobY;
   void eq;
   void stats;
 }

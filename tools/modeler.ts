@@ -36,6 +36,10 @@ let showGrid = true;
 let showBounds = true;
 let refOverlayOn = false;
 let refOpacity = 0.55;
+let categoryFilter = "all";
+let modelSearch = "";
+let turntable = false;
+let lastSaved = "";
 let dirty = false;
 let editBefore: string | null = null;
 const undoStack: string[] = [];
@@ -66,6 +70,11 @@ function rolesFor(m: ModelDef): Uint32Array {
     const p = act.boss.palette;
     return makeRoles({ body: p.body, armor: p.armor, accent: p.accent, glow: p.glow, skin: p.bone, bone: p.bone, tint: p.body, core: p.glow });
   }
+  if (m.palette === "arena") {
+    const p = (ACTS.find((a) => String(a.id) === paletteChoice) ?? ACTS[0]).palette;
+    const glowHex = (Math.round(p.glow[0] * 255) << 16) | (Math.round(p.glow[1] * 255) << 8) | Math.round(p.glow[2] * 255);
+    return makeRoles({ body: p.wallA, armor: p.wallB, accent: p.trim, glow: p.torch, skin: p.wallTop, bone: 0xd9cdb4, tint: p.abyss, core: glowHex });
+  }
   return makeRoles({ body: 0x8a8a8a, armor: 0x555555, accent: 0xd9a441, glow: 0xffd24a, skin: 0xd9c8b0, bone: 0xd9cdb4, tint: 0x8a8a8a, core: 0xffd24a });
 }
 
@@ -90,7 +99,7 @@ function commitEdit(): void {
     undoStack.push(editBefore);
     if (undoStack.length > 50) undoStack.shift();
     redoStack.length = 0;
-    dirty = true;
+    dirty = JSON.stringify(data) !== lastSaved;
     updateStatus();
   }
   editBefore = null;
@@ -104,7 +113,7 @@ function pushUndo(before: string): void {
   undoStack.push(before);
   if (undoStack.length > 50) undoStack.shift();
   redoStack.length = 0;
-  dirty = true;
+  dirty = JSON.stringify(data) !== lastSaved;
   updateStatus();
 }
 
@@ -115,7 +124,7 @@ function updateStatus(text?: string): void {
 
 function paletteOptions(m: ModelDef): { value: string; label: string }[] {
   if (m.palette === "heel") return CHARACTERS.map((c) => ({ value: c.id, label: `Heel: ${c.name}` }));
-  if (m.palette === "enemy" || m.palette === "boss") return ACTS.map((a) => ({ value: String(a.id), label: `Act ${a.id}: ${a.name}` }));
+  if (m.palette === "enemy" || m.palette === "boss" || m.palette === "arena") return ACTS.map((a) => ({ value: String(a.id), label: `Act ${a.id}: ${a.name}` }));
   return [{ value: "none", label: "Default" }];
 }
 
@@ -128,6 +137,7 @@ function defaultPalette(m: ModelDef): string {
     const map: Record<string, string> = { boss_butcher: "1", boss_glutton: "2", boss_crowned: "3" };
     return map[m.id] ?? "1";
   }
+  if (m.palette === "none") return "none";
   return "1";
 }
 
@@ -144,10 +154,17 @@ function selectModel(id: string): void {
   time = 0;
   trackGroup = "";
   recompile();
-  cam.dist = Math.max(3.5, (compiled?.top ?? 1.8) * 2.3 + 1.2);
+  cam.dist = model.category === "icon" ? 5.2 : Math.max(3.5, (compiled?.top ?? 1.8) * 2.3 + 1.2);
   cam.ty = Math.max(0.7, (compiled?.top ?? 1.8) * 0.48);
   cam.tx = 0;
   cam.tz = 0;
+  if (model.category === "icon") {
+    cam.yaw = Math.PI / 4;
+    cam.pitch = 0.615;
+  } else {
+    cam.yaw = 0.6;
+    cam.pitch = 0.32;
+  }
   renderAll();
 }
 
@@ -393,13 +410,24 @@ function drawScene(): void {
 // ---------------------------------------------------------------------------
 // UI rendering
 // ---------------------------------------------------------------------------
+const CATS = ["all", "heel", "enemy", "boss", "weapon", "icon", "prop", "vfx"];
+function renderCategoryFilter(): void {
+  $("catFilter").innerHTML = CATS.map(
+    (c) => `<button data-cat="${c}" class="${categoryFilter === c ? "active" : ""}">${c === "all" ? "all" : c}</button>`,
+  ).join("");
+}
 function renderModelList(): void {
   const el = $("modelList");
-  el.innerHTML = data.models
+  const q = modelSearch.trim().toLowerCase();
+  const list = data.models.filter(
+    (m) => (categoryFilter === "all" || m.category === categoryFilter) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)),
+  );
+  el.innerHTML = list
     .map(
       (m) => `<div class="model-item ${model && m.id === model.id ? "selected" : ""}" data-model="${esc(m.id)}"><span>${esc(m.name)}</span><span class="cat">${m.category}</span></div>`,
     )
-    .join("");
+    .join("") || `<div class="hint">No matching models.</div>`;
+  renderCategoryFilter();
 }
 
 function renderRef(): void {
@@ -574,6 +602,26 @@ $("tabParts").onclick = () => showTab("parts");
 $("tabAnim").onclick = () => showTab("anim");
 $("tabModel").onclick = () => showTab("model");
 
+$("catFilter").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-cat]");
+  if (!b) return;
+  categoryFilter = b.dataset.cat!;
+  renderModelList();
+});
+$("modelSearch").addEventListener("input", (e) => {
+  modelSearch = (e.target as HTMLInputElement).value;
+  renderModelList();
+});
+$("btnIso").onclick = () => { cam.yaw = Math.PI / 4; cam.pitch = 0.615; };
+$("btnResetCam").onclick = () => {
+  cam.dist = model?.category === "icon" ? 5.2 : Math.max(3.5, (compiled?.top ?? 1.8) * 2.3 + 1.2);
+  cam.ty = Math.max(0.7, (compiled?.top ?? 1.8) * 0.48);
+  cam.yaw = model?.category === "icon" ? Math.PI / 4 : 0.6;
+  cam.pitch = model?.category === "icon" ? 0.615 : 0.32;
+  cam.tx = 0; cam.tz = 0;
+};
+$("chkSpin").onchange = (e) => (turntable = (e.target as HTMLInputElement).checked);
+
 $("modelList").addEventListener("click", (e) => {
   const item = (e.target as HTMLElement).closest<HTMLElement>("[data-model]");
   if (item) selectModel(item.dataset.model!);
@@ -601,7 +649,7 @@ $("btnUndo").onclick = () => {
   if (!prev) return;
   redoStack.push(JSON.stringify(data));
   data = JSON.parse(prev) as ModelsFile;
-  dirty = true;
+  dirty = JSON.stringify(data) !== lastSaved;
   const cur = model?.id ?? data.models[0]?.id ?? "";
   const keepAnim = animName;
   selectModel(cur);
@@ -616,7 +664,7 @@ $("btnRedo").onclick = () => {
   if (!next) return;
   undoStack.push(JSON.stringify(data));
   data = JSON.parse(next) as ModelsFile;
-  dirty = true;
+  dirty = JSON.stringify(data) !== lastSaved;
   selectModel(model?.id ?? data.models[0]?.id ?? "");
 };
 
@@ -626,6 +674,7 @@ $("btnSave").onclick = async () => {
     const res = await fetch("/api/models", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
     const j = await res.json();
     if (!j.ok) throw new Error(j.error ?? "save failed");
+    lastSaved = JSON.stringify(data);
     dirty = false;
     updateStatus(`saved (${(j.bytes / 1024).toFixed(0)} KB)`);
   } catch (err) {
@@ -946,11 +995,13 @@ async function boot(): Promise<void> {
   const res = await fetch("/api/models");
   data = (await res.json()) as ModelsFile;
   if (!Array.isArray(data.models)) data.models = [];
-  selectModel(data.models[0]?.id ?? "");
+  lastSaved = JSON.stringify(data);
+  selectModel(data.models.find((m) => m.id === "heel_heel")?.id ?? data.models[0]?.id ?? "");
   let last = performance.now();
   const frame = (now: number): void => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (turntable && !dragging) cam.yaw += dt * 0.65;
     const anim = currentAnim();
     if (playing && anim) {
       time += dt * speed;

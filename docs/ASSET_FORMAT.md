@@ -141,7 +141,7 @@ With the current `audio-src/` pack: **28 assets (4 music + 24 SFX) · 3.44 MB ·
 
 ## `src/gamedata/models3d.json` — voxel entity rigs + animations
 
-Entity models (6 Heels, 4 enemies, 3 bosses) live as plain JSON and are edited with the visual modeler (`bun run modeler` → `tools/modeler.html` + `tools/modeler.ts`, served by `scripts/modeler.ts`). Both the game (`src/game/models.ts`) and the modeler compile the same file through `src/game/voxel.ts`.
+All voxel models (6 Heels, 4 enemies, 3 bosses, 6 signature weapons, 23 item icons, arena props, pickups and power VFX — 54 models, 1,098 parts, 82 animations) live as plain JSON and are edited with the visual modeler (`bun run modeler` → `tools/modeler.html` + `tools/modeler.ts`, served by `scripts/modeler.ts`). Both the game (`src/game/models.ts`) and the modeler compile the same file through `src/game/voxel.ts`; `scripts/gen-assets.ts` bakes the `icon` category into `assets/icons.hcvx`.
 
 ```json
 {
@@ -163,8 +163,8 @@ Entity models (6 Heels, 4 enemies, 3 bosses) live as plain JSON and are edited w
 - **Coordinates:** local `x` = right, `y` = up, `z` = forward; `pos` is the cube center, `size` its dimensions. `group` is the animation group a part belongs to (e.g. `torso`, `head`, `armL`, `legR`, `cape`, `weapon`, `core`).
 - **Colors:** palette roles `@body`, `@armor`, `@accent`, `@glow`, `@skin`, `@bone`, `@tint`, `@core` resolved from the entity palette (Heel palette, act enemy tint, or boss palette), or fixed `#rrggbb`. `shade` multiplies the resolved color, `glow` feeds bloom.
 - **Transforms:** `yaw` (degrees) rotates a part around its `pivot` (default model origin). Keyframes interpolate linearly per group: `pos` = translation offset, `scale` = multiplier, `yaw` = extra rotation in degrees (e.g. an `orbit` group with all orbiters sharing the orb pivot spins around it).
-- **Runtime animation mapping:** Heels pick `idle` / `walk` / `dash`; enemies pick `idle` / `walk` / `attack` / `windup` / `charge` / `die`; bosses pick `idle` / `walk` / `cast` / `windup` / `charge` / `die`.
-- **Modeler features:** orbit/pan/zoom viewport, click-to-pick parts, part inspector, part add/duplicate/delete, animation list + track/keyframe editor, live palette preview, reference-art overlay, undo/redo, **Save** writes back to `src/gamedata/models3d.json` (POST `/api/models`).
+- **Runtime animation mapping:** Heels pick `idle` / `walk` / `dash` / `shoot`; enemies pick `idle` / `walk` / `attack` / `windup` / `charge` / `die`; bosses pick `idle` / `walk` / `cast` / `windup` / `charge` / `die`; weapons pick `idle` / `shoot`; arena props/pickups use `idle`; power VFX use `burst` sampled by their short lifetime.
+- **Modeler features:** category filters + search, orbit/pan/zoom viewport, isometric camera preset + turntable, click-to-pick parts, part inspector, part add/duplicate/delete, animation list + track/keyframe editor, live palette preview (Heels, acts, arena palettes), reference-art overlay, undo/redo, **Save** writes back to `src/gamedata/models3d.json` (POST `/api/models`).
 
 ## `assets/art/` — UI art thumbnails
 

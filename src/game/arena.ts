@@ -151,6 +151,8 @@ export interface PlayerState {
   shotCounter: number;
   /** Seconds left of the Barber's Whisk's post-dash crit window. */
   dashBuffT: number;
+  /** Per-run phase offset so identical rigs don't animate in lockstep. */
+  idleSeed: number;
 }
 
 export interface Shot {
@@ -376,6 +378,8 @@ export class Arena {
   private surgeTimer = 0;
   private tutorial = false;
   private hintStage = 0;
+  /** Short-lived model-based VFX bursts (dash shockwave, hex detonation, purge, surge). */
+  private fx: { id: string; x: number; z: number; t: number; dur: number; y: number }[] = [];
 
   constructor(run: RunState, hooks: ArenaHooks) {
     this.run = run;
@@ -432,6 +436,7 @@ export class Arena {
       trailT: 0,
       shotCounter: 0,
       dashBuffT: 0,
+      idleSeed: this.rng.range(0, 10),
     };
     if (this.layout === "throne") this.player.z = 4.2;
     this.introT = this.bossEncounter ? 1.7 : 0.75;
@@ -492,6 +497,10 @@ export class Arena {
   update(dt: number, input: FrameInput, mouseWorld: { x: number; z: number } | null): void {
     this.frameTime = dt;
     this.time += dt;
+    for (let i = this.fx.length - 1; i >= 0; i--) {
+      this.fx[i].t += dt;
+      if (this.fx[i].t >= this.fx[i].dur) this.fx.splice(i, 1);
+    }
 
     // Timers that keep running even in end states.
     this.shake = Math.max(0, this.shake - dt * (10 + this.shake * 7));
@@ -906,10 +915,7 @@ export class Arena {
       this.dealDamage(e, dmg, false, 2.2, (e.x - p.x) / d, (e.z - p.z) / d, true, null);
       if (!e.isBoss && !e.dead) e.stunT = Math.max(e.stunT, 0.25);
     }
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * TAU;
-      this.addParticle({ x: p.x + Math.sin(a) * 0.5, y: 0.25, z: p.z + Math.cos(a) * 0.5, vx: Math.sin(a) * 6, vy: 0.6, vz: Math.cos(a) * 6, size: 0.1, life: 0.28, color: rgb(0xffe27a), glow: 1, gravity: 0, drag: 3, kind: "spark", settle: false, hex: 0 });
-    }
+    this.spawnFx("vfx_shockwave", p.x, p.z, 0.35, 0.05);
     this.shake = Math.max(this.shake, 0.22);
     this.hooks.sfx("explosion", { vol: 0.28, pitch: 1.5 });
   }
@@ -1155,12 +1161,14 @@ export class Arena {
     this.flashColor = [1, 0.85, 0.45];
     this.shake = Math.max(this.shake, 0.3);
     this.hooks.sfx("levelup", { vol: 0.55, pitch: 1.1 });
+    this.spawnFx("vfx_purge", p.x, p.z, 0.55, 0.05);
   }
 
   /** Coordinated ranged volley + elite leader so danger arrives in readable spikes. */
   private triggerSurge(): void {
     this.banner = { text: "SURGE!", sub: "Ranged pack closing in", color: "#ff8a3c", t: 1.4, maxT: 1.4 };
     this.hooks.sfx("bossRoar", { vol: 0.26, pitch: 1.3 });
+    this.spawnFx("vfx_surge", 0, 0, 0.8, 0.05);
     const defs = pickSurgePack(this.rng, this.act.id, this.depth, this.run.torment);
     const cap = this.hordeCap() + 10;
     defs.forEach((sp, i) => {
@@ -2534,6 +2542,7 @@ export class Arena {
         this.dealDamage(other, dmg, false, 1.2, (other.x - e.x) / d, (other.z - e.z) / d, true, null);
       }
       this.explosionBurst(e.x, 0.8, e.z, 14, rgb(0xc77bff), 1.0);
+      this.spawnFx("vfx_hex_burst", e.x, e.z, 0.45, 0.1);
       this.addDecal(e.x, e.z, 0.6, 0x4a1a6a);
       this.hooks.sfx("explosion", { vol: 0.3, pitch: 1.4 });
       this.hexBurstDepth--;
@@ -3093,6 +3102,12 @@ export class Arena {
     if (this.player.alive) {
       models.drawPlayer(r, this.player, this.charDef, this.run.equipment, this.weaponSpec(), t, this.stats);
     }
+    if (this.bloodRushActive) {
+      models.drawVfx(r, "vfx_frenzy", this.player.x, this.player.z, (t % 1.4) / 1.4, 0.04);
+    }
+    for (const f of this.fx) {
+      models.drawVfx(r, f.id, f.x, f.z, f.t / f.dur, f.y);
+    }
     models.drawShots(r, this.shots, t);
     models.drawBullets(r, this.bullets, t);
     models.drawParticles(r, this.particles);
@@ -3126,6 +3141,14 @@ export class Arena {
   devSkipWave(): void {
     if (!this.survival) return;
     this.timeLeft = Math.min(this.timeLeft, 0.02);
+  }
+
+  get bloodRushActive(): boolean {
+    return this.frenzyT > 0;
+  }
+
+  private spawnFx(id: string, x: number, z: number, dur: number, y = 0): void {
+    this.fx.push({ id, x, z, t: 0, dur, y });
   }
 
   /** Re-reads run perks (used after the dev console grants a perk mid-run). */

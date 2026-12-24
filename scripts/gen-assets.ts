@@ -12,8 +12,32 @@ import { join } from "node:path";
 import { ACTS } from "../src/game/data/acts";
 import { LAYOUT_IDS, layoutObstacles, shellKey, shellSeed } from "../src/game/layout";
 import { FLOATS_PER_CUBE, buildShellInstances, encodeShell } from "../src/game/shell";
-import { ICON_MODELS } from "../src/gamedata/icon-models";
+import { ICON_MODELS as LEGACY_ICON_MODELS } from "../src/gamedata/icon-models";
 import type { Box } from "../src/gamedata/icon-models";
+
+/** Build icon boxes from the editable models3d.json ("icon" category), with legacy fallback. */
+function iconModelsFromJson(): Record<string, Box[]> {
+  try {
+    const file = JSON.parse(readFileSync(join(import.meta.dir, "..", "src", "gamedata", "models3d.json"), "utf8")) as {
+      models: { id: string; category: string; parts: { pos: number[]; size: number[]; color: string }[] }[];
+    };
+    const out: Record<string, Box[]> = {};
+    for (const m of file.models) {
+      if (m.category !== "icon" || !m.id.startsWith("icon_")) continue;
+      out[m.id.slice(5)] = m.parts.map((p) => [
+        p.pos[0] - p.size[0] / 2, p.pos[0] + p.size[0] / 2,
+        p.pos[1] - p.size[1] / 2, p.pos[1] + p.size[1] / 2,
+        p.pos[2] - p.size[2] / 2, p.pos[2] + p.size[2] / 2,
+        parseInt(p.color.replace("#", ""), 16) || 0xffffff,
+      ] as Box);
+    }
+    if (Object.keys(out).length > 0) return out;
+  } catch {
+    // fall back to the legacy source below
+  }
+  return LEGACY_ICON_MODELS;
+}
+const ICON_MODELS = iconModelsFromJson();
 
 const GENERATOR = "hellcube-gen-assets v1";
 

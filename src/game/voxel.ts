@@ -44,8 +44,8 @@ export interface AnimDef {
 export interface ModelDef {
   id: string;
   name: string;
-  category: "heel" | "enemy" | "boss" | "weapon" | "prop";
-  palette: "heel" | "enemy" | "boss" | "none";
+  category: "heel" | "enemy" | "boss" | "weapon" | "prop" | "icon" | "vfx";
+  palette: "heel" | "enemy" | "boss" | "arena" | "none";
   /** Optional reference image filename in docs/reference/. */
   ref?: string;
   parts: PartDef[];

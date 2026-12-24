@@ -52,6 +52,9 @@
   .kf-table input[type=number] { width: 100%; }
   .kf-table tr.cur { background: #2c2117; }
   .hint { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+  .cat-filter { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }
+  .cat-filter button { padding: 2px 5px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .cat-filter button.active { color: var(--gold); background: #3b2a14; border-color: var(--gold); }
   .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
   .tabs button { flex: 1; }
   .ref-box { margin-top: 6px; }
@@ -75,6 +78,8 @@
     <aside class="side left">
       <div class="section">
         <h3>Models <span class="sp"></span><button id="btnNewModel" title="New model">+</button></h3>
+        <input type="text" id="modelSearch" placeholder="Filter models…" style="width:100%;margin-bottom:6px" />
+        <div id="catFilter" class="cat-filter"></div>
         <div id="modelList"></div>
       </div>
       <div class="section" id="refSection">
@@ -96,6 +101,12 @@
         <label class="chk"><input type="checkbox" id="chkGrid" checked /> grid</label>
         <label class="chk"><input type="checkbox" id="chkBounds" checked /> bounds</label>
         <select id="paletteSelect" title="Palette preview"></select>
+        <button id="btnIso" title="Isometric camera (ideal for icon models)">Iso</button>
+        <button id="btnResetCam" title="Reset camera">Reset view</button>
+        <label class="chk"><input type="checkbox" id="chkSpin" /> spin</label>
+      </div>
+      <div class="hint" style="padding:3px 10px 5px;border-top:1px solid var(--line);background:var(--panel2)">
+        Drag: orbit · Right/Shift+drag: pan · Wheel: zoom · Click cube: pick part · Space: play/pause · Ctrl+S: save · Ctrl+Z: undo
       </div>
     </section>
     <aside class="side right">

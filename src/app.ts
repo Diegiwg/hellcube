@@ -833,6 +833,7 @@ export class App {
       trailT: 0,
       shotCounter: 0,
       dashBuffT: 0,
+      idleSeed: 0,
     };
     const pickups = [
       { x: -3.3, z: 0.2, vx: 0, vz: 0, kind: "ash" as const, value: 1, age: 0, dead: false },
