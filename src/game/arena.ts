@@ -4,7 +4,7 @@ import { RGB, rgb, shadeHex } from "../engine/color";
 import { Camera, Vec3, clamp, damp, dist, dist2, lerpAngle, wrapAngle, yawOf, TAU, easeOutCubic } from "../engine/math";
 import { FrameInput } from "../engine/input";
 import { SfxName } from "../engine/audio";
-import { BuildStats, CharacterDef, Equipment, MAX_LEVEL, NodeType, WeaponSpec } from "./types";
+import { ATTRS, ATTR_MAX, BuildStats, CharacterDef, Equipment, MAX_LEVEL, NodeType, WeaponSpec } from "./types";
 import { getCharacter } from "./data/characters";
 import {
   ActDef,
@@ -2706,7 +2706,9 @@ export class Arena {
     while (run.level < MAX_LEVEL && run.xp >= xpToNext(run.level)) {
       run.xp -= xpToNext(run.level);
       run.level++;
-      run.attrPoints++;
+      // Once every attribute is maxed there is nothing to spend a point on; do not create a
+      // dangling point that would trap the mandatory level-up modal.
+      if (ATTRS.some((a) => run.baseAttrs[a] < ATTR_MAX)) run.attrPoints++;
       leveled++;
     }
     if (run.level >= MAX_LEVEL) run.xp = 0;

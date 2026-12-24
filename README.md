@@ -11,7 +11,7 @@ Everything you see in combat is assembled from cubes (WebGL2). Static arena shel
 ## What is in the game (v0.1)
 
 - **Two modes**
-  - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, unlock later circles, and raise **Torment** after every victory for extra difficulty. Every level-up opens a mandatory attribute-choice modal and pauses combat: nothing is assigned automatically, the player picks which stat to raise.
+  - **Campaign** — create a Heel (roster character + 2 traits + 8 attribute points), keep levels, gear, stash and Ash across runs, unlock later circles, and raise **Torment** after every victory for extra difficulty. Every level-up opens a mandatory attribute-choice modal and pauses combat: nothing is assigned automatically, the player picks which stat to raise (attributes cap at 15, so all 30 levels stay spendable).
   - **Roguelike Run** — pick a Heel, no meta progression, **no XP, no levels and no bag**: every item you take immediately changes your Heel for that run (weapons replace your gun, armor and trinkets stack permanently). **Ash** is run-only currency spent at markets (items, flasks, Blood Bath heals) and also powers the Gravedigger's Bone Picker (+1% damage per 20 Ash carried, up to +60%). Clear all three circles or lose everything.
 - **6 playable Heels**, each with a passive, a palette and a **unique signature weapon** that defines how they build:
 
@@ -47,6 +47,7 @@ Everything you see in combat is assembled from cubes (WebGL2). Static arena shel
 - **In-game dev console** — freeze, frame stepping, timescale, god mode, spawning, item generation, jumping into rooms and more (see below).
 - **Agent skills** — a curated game-dev/UI/roguelike skill set lives in `.opencode/skills/` and the full GameSkill pack is installed locally in `.agents/skills/`; see [`docs/SKILLS.md`](docs/SKILLS.md).
 - **Persistence** — campaign and settings are saved in `localStorage`.
+- **Verification** — `bun run test` (critical-path smoke suite) and `bun run fullgame` (automated full-campaign playthrough with retained screenshots and a QA report; see `docs/STUDIO_PRINCIPLES.md` for the checks adopted from the Claude Code Game Studios analysis).
 
 ---
 
@@ -69,6 +70,7 @@ bun run modeler    # open the visual 3D voxel modeler/editor (default http://loc
 bun run preview    # serve dist/ locally (default http://localhost:4173)
 bun run typecheck  # tsc --noEmit
 bun run test       # build + headless-Chrome smoke test (needs python3 + playwright + chrome)
+bun run fullgame   # automated full campaign run with a gamepad bot, screenshots and QA report
 ```
 
 The build output in `dist/` is a completely static site (`index.html`, `bundle.js`, `style.css`, fonts, favicon) — drop it on any static host.
@@ -85,7 +87,7 @@ The build output in `dist/` is a completely static site (`index.html`, `bundle.j
 | Dash (i-frames) | `Space` / `Shift` | `A` |
 | Blood Flask (heal 35%) | `Q` | `B` |
 | Hellfire Flask (AoE + clears bullets) | `F` | `LB` |
-| Character overlay (`I` opens Inventory in campaign, Character in roguelike) | `I` | `Y` |
+| Character / Inventory overlay (also opens and toggles from the map and markets) | `I` | `Y` |
 | Pause overlay (Character tab) | `Esc` / `P` | `Start` |
 | Menus | Arrows / `WASD` + `Enter` / `Space`, `Esc` back | D-pad / left stick + `A`, `B` back |
 | Overlay tabs | `E` next / `Q` previous | `RB` or `RT` next · `LB` or `LT` previous |

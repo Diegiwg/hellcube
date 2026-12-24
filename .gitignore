@@ -5,3 +5,7 @@ dist/
 tests/__screenshots__/
 tests/.tmp/
 .agents/skills/
+
+references/
+
+__pycache__/

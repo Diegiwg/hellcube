@@ -21,8 +21,12 @@ This document captures how the HELLCUBE interface should behave and feel. It has
 - The HUD never reflows: fixed corners, fixed widths, numbers update in place.
 
 ### 1.3 One place per action
+- **Single modal invariant.** No menu ever opens over another menu. `openOverlay` refuses while any dialog is open; the screen behind a dialog is `inert` (no clicks, focus or keyboard reach); leaving for another non-combat/non-map screen clears stale overlays. In combat the overlay is a modal over the fight (`PAUSED`); from the map or a market it opens as a **RUN MENU** screen that replaces the previous screen (`BACK`), not a modal over a modal.
 - No duplicated menus. The pause overlay is not "pause menu inside a pause menu": it opens **directly on a tab** (CHARACTER by default, INVENTORY when opened with I / Y), with tabs `CHARACTER · INVENTORY · HOW TO PLAY · OPTIONS`, a pinned footer with `RESUME` and `ABANDON RUN`, and a one-line hint.
-- Abandon / erase actions are two-step confirmations on the same button, never a blocking browser dialog.
+- **Campaign level-up is a mandatory modal.** It replaces any open dialog, pauses combat, and only closes after every attribute point is spent and `CONTINUE` is pressed. Esc, P, B, Start, I/Y, E/Q and clicking the backdrop cannot dismiss it.
+- Clicking the dim backdrop closes only the optional pause overlay, never a mandatory choice.
+- Abandon / erase / overwrite-campaign actions are two-step confirmations on the same button, never a blocking browser dialog.
+- Opening a dialog drops buffered combat edges (dash / confirm) so a held button cannot activate a choice in the new dialog.
 
 ### 1.4 Information hierarchy
 - Screen order: **kicker (where am I) → title (what is this) → context line (run/character state) → content → actions**.
@@ -34,9 +38,10 @@ This document captures how the HELLCUBE interface should behave and feel. It has
 ### 1.5 Focus & input parity (keyboard, mouse, gamepad)
 - Every interactive element is a real `<button>` or `<input>`, so mouse, keyboard and gamepad share one focus model.
 - Spatial navigation moves to the **aligned** neighbour first (same row/column), so side-by-side buttons are always reachable with left/right and stacked buttons with up/down.
-- Focus ring (gold outline) is only shown when the player is navigating with keyboard or gamepad; moving the mouse hides it.
+- Focus ring (gold outline) is only shown when the player is navigating with keyboard or gamepad; moving the mouse or clicking hides it.
 - Gamepad: D-pad / left stick = navigate · **A** = confirm · **B** = back/close · **Start** = pause/resume · **Y** = inventory · **RB / RT** = next tab · **LB / LT** = previous tab · right stick = aim only · RT = fire · A in combat = dash · X = interact · B in combat = Blood Flask · LB in combat = Hellfire Flask.
-- Keyboard: arrows / WASD = navigate (arrow keys in combat aim only, they never fire) · Enter / Space = confirm · Esc = back / pause · I = inventory · P = pause · E / Q = next / previous tab in overlays · Space = dash · Q = Blood Flask · F = Hellfire Flask.
+- Keyboard: arrows / WASD = navigate (arrow keys in combat aim only, they never fire) · Enter / Space = confirm · Esc = back / pause · I = inventory/character (also opens/toggles the sheet on the map and in markets) · P = pause / opens and closes the map run menu · E / Q = next / previous tab in overlays · Space = dash · Q = Blood Flask · F = Hellfire Flask.
+- Gamepad parity on menus: Start opens/closes the run menu (map included), Y opens/toggles inventory/character on the map and in markets, B backs out/leaves markets. The market `LEAVE` button shows its `Esc / B` hint; the overlay footer shows `Q / E · LB / RB or LT / RT switch tabs · Esc / P / B resume`.
 - Button hints follow the active device (`body.using-gamepad` hides keyboard caps and shows gamepad caps). A gamepad that is connected when the game boots (or plugged in later) becomes active immediately, so prompts show gamepad glyphs right away; any key press or mouse movement switches them back to keyboard glyphs.
 - Roguelike roster: moving focus **or hovering with the mouse** over a Heel previews it in the detail box without committing the selection; leaving the roster (START / BACK) snaps the box back to the committed Heel. Confirming a Heel commits it and moves focus to START. On the roster grid, Right on the last column always goes to START (never BACK), and BACK is reached from START with Up (Down returns to START). The preview header already shows name + title, so the detail box below omits the duplicate heading.
 - Opening an overlay places focus on something useful immediately: the active tab (or the first attribute `+` when points are waiting; or the first bag `EQUIP` in the inventory tab).
@@ -67,14 +72,16 @@ MAP
  ├─ SHOP → buy / sell / heal → MAP
  ├─ REST → heal or temper weapon → MAP
  ├─ TREASURE → REWARD → MAP
- ├─ INVENTORY → overlay (INVENTORY tab)
- └─ MENU → overlay (CHARACTER tab)
+ ├─ INVENTORY / I / Y → RUN MENU screen on INVENTORY tab (replaces map)
+ └─ MENU / Esc / P / Start → RUN MENU screen on CHARACTER tab (replaces map)
 COMBAT
- ├─ Esc / P / Start → overlay on CHARACTER tab
- ├─ I / Y → overlay on INVENTORY tab
+ ├─ Esc / P / Start → pause overlay on CHARACTER tab
+ ├─ I / Y → pause overlay on INVENTORY tab (I/Y toggles it closed)
+ ├─ campaign level-up → mandatory LEVEL UP modal (spend all points → CONTINUE)
  ├─ boss portal → next act MAP (heal 25%) → … → final boss → VICTORY
  └─ HP 0 → DEATH → (campaign) HUB  /  (roguelike) TRY AGAIN → MAP
-OVERLAY (fixed size, tabs: CHARACTER · INVENTORY · HOW TO PLAY · OPTIONS)
+OVERLAY / RUN MENU (fixed size, tabs: CHARACTER · INVENTORY · HOW TO PLAY · OPTIONS)
+ (PAUSED modal over combat; RUN MENU screen replacing map/market; one active dialog only)
  ├─ RT / RB or E → next tab; LT / LB or Q → previous tab
  ├─ RESUME (footer, Esc, B, Start)
  └─ ABANDON RUN (two-step) → HUB (campaign) / TITLE (roguelike)
@@ -163,9 +170,12 @@ Dark 18+ voxel-cube roguelike UI icon set on a flat near-black background, one i
 ## 4. Quick checklist before shipping any UI change
 
 - [ ] Does any action cause a full-screen fade, flash or scroll jump? (Should be no.)
+- [ ] Can two menus/modals ever be visible or interactable at the same time? (Should be no.)
 - [ ] Does the overlay keep the same width and height when switching tabs? (Yes.)
 - [ ] Can every button be reached with arrows/WASD and D-pad/stick, and activated with Enter/Space/A? (Yes.)
 - [ ] Can tabs be switched with RB/RT, LB/LT (and E/Q on keyboard) while paused? (Yes.)
+- [ ] Does every displayed shortcut (Esc, P, I, Y, E/Q, Start, B) actually do what it says on that screen? (Yes.)
+- [ ] Is the campaign level-up modal still mandatory after Esc/P/B/Start/backdrop/I/E attempts? (Yes.)
 - [ ] Is focus placed somewhere useful when a screen or overlay opens? (Yes.)
 - [ ] Does any player-facing copy leak technical/device noise? (Should be no.)
 - [ ] Are numbers formatted, rarity colours applied, and disabled actions explained? (Yes.)

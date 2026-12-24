@@ -144,6 +144,7 @@ export class App {
   pendingEvent: { perk: PerkDef; ash: number } | null = null;
   confirmAbandon = false;
   confirmErase = false;
+  confirmNewCampaign = false;
   deathAshLost = 0;
 
   // Debug / dev console
@@ -240,7 +241,9 @@ export class App {
     this.overlayRoot.addEventListener("click", (e) => {
       const backdrop = this.overlayRoot.querySelector(".overlay-backdrop");
       if (backdrop && e.target === backdrop) {
-        this.closeOverlay();
+        // Only the optional pause overlay closes on a backdrop click. Mandatory modals
+        // (level-up attribute choice) require the explicit in-modal action.
+        if (!this.overlay?.levelUp) this.closeOverlay();
         return;
       }
       this.onDelegatedClick(e);
@@ -287,6 +290,8 @@ export class App {
     if ((el as HTMLButtonElement).disabled || el.closest("[disabled]")) return;
     e.preventDefault();
     this.audio.unlock();
+    this.navActive = false;
+    document.body.classList.remove("kb-nav");
     this.handleAction(el.dataset.action ?? "", el.dataset);
   }
 
@@ -519,6 +524,39 @@ export class App {
       } else this.handleBack();
       return;
     }
+    // Keyboard P mirrors Esc for the pause overlay. The level-up modal cannot be dismissed
+    // with Esc/P/Start/backdrop: the player must spend every point first.
+    if (isOverlay && frame.device !== "gamepad" && frame.pausePressed && !frame.backPressed) {
+      if (!this.overlay?.levelUp) this.closeOverlay();
+      return;
+    }
+    // I / Y opens the run sheet from the map and markets. Inside an overlay it switches to the
+    // sheet tab, or closes the overlay when already there — a toggle, never a second stacked menu.
+    if (frame.inventoryPressed) {
+      if (isOverlay) {
+        if (!this.overlay || this.overlay.levelUp) return;
+        const target: OverlayTab = this.run?.mode === "roguelike" ? "character" : "inventory";
+        if (this.overlay.tab === target) {
+          this.closeOverlay();
+          return;
+        }
+        this.overlay.tab = target;
+        this.confirmAbandon = false;
+        this.sfx("click");
+        this.focusEl = null;
+        this.renderOverlay(this.defaultOverlayFocus(target));
+        return;
+      }
+      if (this.screen === "map" || this.screen === "shop") {
+        this.openOverlay(this.run?.mode === "roguelike" ? "character" : "inventory");
+        return;
+      }
+    }
+    // P on the map opens the run menu like Esc / Start.
+    if (!isOverlay && this.screen === "map" && frame.pausePressed && !frame.backPressed) {
+      this.openOverlay("character");
+      return;
+    }
     // Overlay tabs: cycle with gamepad RB/RT (next) and LB/LT (previous), or E / Q on keyboard.
     if (this.overlay && !this.overlay.levelUp && (frame.tabNextPressed || frame.tabPrevPressed)) {
       const order: OverlayTab[] = this.overlayTabs();
@@ -609,6 +647,10 @@ export class App {
   }
 
   private renderScreen(preferredFocusId?: string): void {
+    // Overlays only exist on combat, the map and markets (where they open as a RUN MENU screen).
+    // Leaving for any other screen always clears them so a previous menu can never stay stacked.
+    if (this.overlay && this.screen !== "combat" && this.screen !== "map" && this.screen !== "shop") this.clearOverlayState();
+    if (!this.overlay) this.screenRoot.inert = false;
     // A toast from the previous screen should not linger over the new one.
     if (this.screen !== this.lastToastScreen) {
       if (this.toastT > 0 && performance.now() - this.toastSetAt > 250) this.clearToast();
@@ -619,7 +661,7 @@ export class App {
     const run = this.run;
     switch (this.screen) {
       case "title":
-        html = titleScreenHtml({ campaign: c });
+        html = titleScreenHtml({ campaign: c, confirmNew: this.confirmNewCampaign });
         break;
       case "create":
         html = createScreenHtml({ state: this.create, stats: this.computeCreateStats() });
@@ -706,25 +748,29 @@ export class App {
     if (!this.overlay || !this.run) {
       this.overlayRoot.innerHTML = "";
       this.overlayRoot.classList.remove("active");
+      this.overlayRoot.classList.remove("screen-mode");
+      this.screenRoot.inert = false;
       return;
     }
     const run = this.run;
     const html = this.overlay.levelUp
       ? levelUpHtml({ run, stats: this.runStats() })
       : overlayHtml({
-      tab: this.overlay.tab,
-      run,
-      stats: this.runStats(),
-      inCombat: this.screen === "combat" && !!this.arena,
-      confirmAbandon: this.confirmAbandon,
-      settings: this.settings,
-      campaignExists: !!this.campaign,
-      confirmErase: this.confirmErase,
+          tab: this.overlay.tab,
+          run,
+          stats: this.runStats(),
+          inCombat: this.screen === "combat" && !!this.arena,
+          confirmAbandon: this.confirmAbandon,
+          settings: this.settings,
+          campaignExists: !!this.campaign,
+          confirmErase: this.confirmErase,
           gamepadConnected: this.input.gamepadConnected,
           gamepadName: this.input.gamepadName,
         });
     const existing = this.overlayRoot.querySelector(".overlay-panel") as HTMLElement | null;
-    if (existing) {
+    // Only refresh in place when it is the same kind of dialog: a normal pause overlay and the
+    // level-up modal must never share a panel (different size, aria-label and close rules).
+    if (existing && existing.classList.contains("levelup-panel") === !!this.overlay.levelUp) {
       // Update the existing panel in place: no fade/pop replay, no flicker, scroll stays put.
       const tpl = document.createElement("div");
       tpl.innerHTML = html;
@@ -739,6 +785,16 @@ export class App {
       }
     } else {
       this.overlayRoot.innerHTML = html;
+    }
+    // The menu behind a dialog must not be clickable, focusable or reachable by keyboard.
+    this.screenRoot.inert = true;
+    // In combat the overlay is a modal over the fight. From the map or a market it is a
+    // dedicated run-menu screen: hide the previous screen instead of stacking a menu on it.
+    if (this.screen !== "combat") {
+      this.screenRoot.style.display = "none";
+      this.overlayRoot.classList.add("screen-mode");
+    } else {
+      this.overlayRoot.classList.remove("screen-mode");
     }
     this.overlayRoot.classList.add("active");
     paintIcons(this.overlayRoot);
@@ -1324,21 +1380,45 @@ export class App {
   /** Opens the mandatory level-up attribute picker (campaign only). */
   private openLevelUp(): void {
     if (!this.run || this.run.mode !== "campaign" || this.run.attrPoints <= 0) return;
+    // All attributes maxed: there is nothing to choose, so never open a modal that cannot close.
+    if (!ATTRS.some((a) => this.run!.baseAttrs[a] < ATTR_MAX)) {
+      this.run.attrPoints = 0;
+      this.afterStateChange();
+      return;
+    }
+    // A level-up replaces whatever dialog is open; it never stacks a second modal on top.
+    this.overlayRoot.innerHTML = "";
+    this.overlayRoot.classList.remove("active");
     this.overlay = { tab: "character", levelUp: true };
     this.confirmAbandon = false;
     this.focusEl = null;
+    // Opening a modal drops any buffered combat edge (dash/confirm) so it cannot click a choice.
+    this.input.clearEdges();
     const attr = ATTRS.find((a) => this.run!.baseAttrs[a] < ATTR_MAX);
     this.renderOverlay(attr ? `levelup-attr-${attr}` : "levelup-continue");
   }
 
   private openOverlay(tab: OverlayTab): void {
     if (!this.run) return;
+    // Single-modal invariant: never open a menu over a menu that is already open.
+    if (this.overlay) return;
     if (this.run.mode === "roguelike" && tab === "inventory") tab = "character";
     this.overlay = { tab };
     this.confirmAbandon = false;
     this.sfx("click");
     this.focusEl = null;
+    this.input.clearEdges();
     this.renderOverlay(this.defaultOverlayFocus(tab));
+  }
+
+  /** Clears any open overlay without touching focus; used by screen transitions. */
+  private clearOverlayState(): void {
+    this.overlay = null;
+    this.confirmAbandon = false;
+    this.overlayRoot.innerHTML = "";
+    this.overlayRoot.classList.remove("active");
+    this.overlayRoot.classList.remove("screen-mode");
+    this.screenRoot.inert = false;
   }
 
   /** Where the focus should land when an overlay tab is opened with a gamepad. */
@@ -1354,12 +1434,17 @@ export class App {
     return `ov-tab-${tab}`;
   }
 
-  private closeOverlay(): void {
+  private closeOverlay(force = false): void {
     if (!this.overlay) return;
+    // Mandatory level-up modal: only the explicit CONTINUE after spending all points closes it.
+    if (this.overlay.levelUp && !force) return;
     this.overlay = null;
     this.confirmAbandon = false;
     this.overlayRoot.innerHTML = "";
     this.overlayRoot.classList.remove("active");
+    this.overlayRoot.classList.remove("screen-mode");
+    this.screenRoot.inert = false;
+    if (this.screen !== "combat") this.screenRoot.style.display = "";
     this.focusEl = null;
     this.input.clearEdges();
     if (this.screen !== "combat") this.applyFocus(this.ui);
@@ -1380,26 +1465,39 @@ export class App {
     switch (action) {
       // ----- Title -----
       case "continue":
+        this.confirmNewCampaign = false;
         if (this.campaign) {
           this.sfx("confirm");
           this.openHub("expedition");
         }
         break;
       case "new-campaign":
+        // Replacing an existing campaign is destructive: two-step confirm on the same button.
+        if (this.screen === "title" && this.campaign && !this.confirmNewCampaign) {
+          this.confirmNewCampaign = true;
+          this.sfx("click");
+          this.renderAll("menu-new");
+          break;
+        }
+        this.confirmNewCampaign = false;
         this.create = this.freshCreateState();
         this.screen = "create";
-        this.overlay = null;
+        this.clearOverlayState();
         this.focusEl = null;
         this.sfx("confirm");
         this.renderAll("char-heel");
         break;
       case "roguelike":
+        this.confirmNewCampaign = false;
+        this.clearOverlayState();
         this.screen = "roguelike";
         this.focusEl = null;
         this.sfx("confirm");
         this.renderAll(`rl-${this.rlSelected}`);
         break;
       case "howto":
+        this.confirmNewCampaign = false;
+        this.clearOverlayState();
         this.optionsReturn = this.screen;
         this.screen = "howto";
         this.focusEl = null;
@@ -1407,6 +1505,8 @@ export class App {
         this.renderAll("howto-back");
         break;
       case "options":
+        this.confirmNewCampaign = false;
+        this.clearOverlayState();
         this.optionsReturn = this.screen;
         this.confirmErase = false;
         this.screen = "options";
@@ -1424,6 +1524,8 @@ export class App {
 
       // ----- Creation -----
       case "create-back":
+        this.clearOverlayState();
+        this.confirmNewCampaign = false;
         this.screen = "title";
         this.sfx("back");
         this.renderAll();
@@ -1505,6 +1607,8 @@ export class App {
         this.beginRoguelike(this.rlSelected);
         break;
       case "rl-back":
+        this.clearOverlayState();
+        this.confirmNewCampaign = false;
         this.screen = "title";
         this.sfx("back");
         this.renderAll();
@@ -1518,6 +1622,7 @@ export class App {
         break;
       case "hub-title":
         this.persistCampaign();
+        this.clearOverlayState();
         this.screen = "title";
         this.sfx("back");
         this.renderAll();
@@ -1825,6 +1930,7 @@ export class App {
         break;
       }
       case "death-title":
+        this.clearOverlayState();
         this.run = null;
         this.screen = "title";
         this.sfx("back");
@@ -1839,12 +1945,14 @@ export class App {
         this.beginCampaignRun(1);
         break;
       case "victory-newrun":
+        this.clearOverlayState();
         this.run = null;
         this.screen = "roguelike";
         this.sfx("confirm");
         this.renderAll(`rl-${this.rlSelected}`);
         break;
       case "victory-title":
+        this.clearOverlayState();
         this.run = null;
         this.screen = "title";
         this.sfx("back");
@@ -1912,9 +2020,13 @@ export class App {
         break;
       }
       case "levelup-continue":
-        if (this.run && this.overlay?.levelUp && this.run.attrPoints <= 0) {
-          this.sfx("confirm");
-          this.closeOverlay();
+        if (this.run && this.overlay?.levelUp) {
+          const canSpend = ATTRS.some((a) => this.run!.baseAttrs[a] < ATTR_MAX);
+          if (this.run.attrPoints <= 0 || !canSpend) {
+            if (!canSpend) this.run.attrPoints = 0;
+            this.sfx("confirm");
+            this.closeOverlay(true);
+          }
         }
         break;
       case "overlay-close":
@@ -1941,6 +2053,8 @@ export class App {
       case "ov-equip": {
         if (this.run && this.run.mode === "campaign" && equipFromBag(this.run, arg)) {
           this.sfx("equip");
+          // Equipping can lower max HP (cursed / lighter armor): clamp the current HP to the new max.
+          this.run.hp = Math.min(this.run.hp, runMaxHp(this.run));
           this.overlayRefresh();
         } else this.sfx("denied");
         break;
@@ -1948,6 +2062,7 @@ export class App {
       case "ov-unequip": {
         if (this.run && this.run.mode === "campaign" && unequipSlot(this.run, arg as Slot)) {
           this.sfx("equip");
+          this.run.hp = Math.min(this.run.hp, runMaxHp(this.run));
           this.overlayRefresh(`ov-unequip-${arg}`);
         } else {
           this.sfx("denied");

@@ -12,7 +12,8 @@
     "test": "python3 tests/smoke.py",
     "assets": "bun run scripts/gen-assets.ts",
     "audio": "bun run scripts/compile-audio.ts",
-    "modeler": "bun run scripts/modeler.ts"
+    "modeler": "bun run scripts/modeler.ts",
+    "fullgame": "python3 tests/fullgame.py"
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",

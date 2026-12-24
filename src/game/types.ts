@@ -221,7 +221,12 @@ export interface BuildStats {
 
 /** Character creation & progression rules. */
 export const ATTR_BASE = 5;
-export const ATTR_MAX = 12;
+/**
+ * Attribute cap. Four attributes at 15 have 40 points of headroom, while the full campaign
+ * (8 creation points + 29 level-ups to MAX_LEVEL 30) grants 37 — so every level-up up to the
+ * max level always has somewhere to put its point and builds cannot max everything before 30.
+ */
+export const ATTR_MAX = 15;
 export const ATTR_FREE_POINTS = 8;
 export const TRAIT_PICKS = 2;
 export const MAX_LEVEL = 30;

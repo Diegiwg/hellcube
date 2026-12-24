@@ -16,6 +16,13 @@ Skills are installed locally for OpenCode (it reads `.opencode/skills/`, `.agent
     ```
   - Only a curated subset keeps model auto-invocation; the rest are marked `metadata.opencode/autoinvoke: false` so they stay available on demand without flooding the skill list.
 
+## Studio principles from Claude Code Game Studios
+
+The separate [Claude Code Game Studios](https://github.com/donchitos/claude-code-game-studios) analysis
+is kept in `docs/STUDIO_PRINCIPLES.md` (local clone in gitignored `references/`). Only lightweight
+practices were adapted — interaction patterns, run-and-observe evidence, playtest/soak reporting,
+genre checks and regression discipline — not its Claude-specific agent/hook machinery.
+
 ## How they were applied to the game
 
 - **roguelike-game-designer / agd-roguelike:** purge meter + surges, run perks (triggered abilities), altar risk/reward node, Torment rules, telemetry, build snapshot on end screens.

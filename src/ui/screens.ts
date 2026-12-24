@@ -154,8 +154,9 @@ function perkCardHtml(perk: PerkDef, action: string, fid: string, note?: string)
 // Title
 // ===========================================================================
 
-export function titleScreenHtml(o: { campaign: Campaign | null }): string {
+export function titleScreenHtml(o: { campaign: Campaign | null; confirmNew?: boolean }): string {
   const has = !!o.campaign;
+  const newLabel = has ? (o.confirmNew ? "OVERWRITE CAMPAIGN? CLICK AGAIN" : "NEW CAMPAIGN") : "START CAMPAIGN";
   const cont = o.campaign
     ? `<button class="btn btn-primary btn-lg" data-action="continue" data-fid="menu-continue" data-primary>CONTINUE — ${esc(o.campaign.name.toUpperCase())}</button>`
     : "";
@@ -173,7 +174,7 @@ export function titleScreenHtml(o: { campaign: Campaign | null }): string {
       <p class="tagline">${sub}</p>
       <nav class="menu">
         ${cont}
-        <button class="btn btn-lg ${has ? "" : "btn-primary"}" data-action="new-campaign" data-fid="menu-new" data-primary>${has ? "NEW CAMPAIGN" : "START CAMPAIGN"}</button>
+        <button class="btn btn-lg ${o.confirmNew ? "btn-danger" : has ? "" : "btn-primary"}" data-action="new-campaign" data-fid="menu-new" data-primary>${newLabel}</button>
         <button class="btn btn-lg" data-action="roguelike" data-fid="menu-roguelike">ROGUELIKE RUN</button>
         <div class="menu-row">
           <button class="btn" data-action="howto" data-fid="menu-howto">HOW TO PLAY</button>
@@ -447,6 +448,11 @@ export function consumablesRowHtml(inv: { consumables: Record<ConsumableId, numb
     .join("")}</div>`;
 }
 
+/** True when at least one attribute can still absorb a point. */
+function canSpendPoints(carrier: { baseAttrs: Attrs; attrPoints: number }): boolean {
+  return carrier.attrPoints > 0 && ATTRS.some((a) => carrier.baseAttrs[a] < ATTR_MAX);
+}
+
 function attrsBlockHtml(carrier: { baseAttrs: Attrs; attrPoints: number; characterId: string }, action: string, fidPrefix: string, readOnly = false): string {
   const ch = getCharacter(carrier.characterId);
   return `<div class="attr-list compact ${readOnly ? "readonly" : ""}">${ATTRS.map((a) => {
@@ -486,7 +492,7 @@ function characterSheetHtml(o: {
       <p class="cd-blurb">${esc(ch.blurb)}</p>
       <div class="cd-passive"><span class="tag">PASSIVE</span> <b>${esc(ch.passiveName)}</b> — ${esc(ch.passiveDesc)}</div>
       <div class="trait-summary">${o.carrier.traits.length ? o.carrier.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits.</span>`}</div>
-      <h4>ATTRIBUTES${roguelike ? "" : ` <span class="points-pill ${o.carrier.attrPoints > 0 ? "has" : ""}">${o.carrier.attrPoints} PT${o.carrier.attrPoints === 1 ? "" : "S"} TO SPEND</span>`}</h4>
+      <h4>ATTRIBUTES${roguelike || !canSpendPoints(o.carrier) ? "" : ` <span class="points-pill has">${o.carrier.attrPoints} PT${o.carrier.attrPoints === 1 ? "" : "S"} TO SPEND</span>`}</h4>
       ${attrsBlockHtml(o.carrier, o.mode === "hub" ? "hub-attr" : "ov-attr", o.mode, roguelike)}
     </div>`;
 
@@ -667,7 +673,7 @@ export function hubScreenHtml(d: HubData): string {
         <div>
           <div class="kicker">THE BLOCK · SAFE GROUND</div>
           <h2>${esc(c.name)} <span class="hub-class" style="color:${ch.color}">· ${esc(ch.name.toUpperCase())}</span></h2>
-          <div class="hub-level">Level ${c.level} · Torment ${c.torment}${c.attrPoints > 0 ? ` · <span class="glow-text">${c.attrPoints} attribute point${c.attrPoints > 1 ? "s" : ""} to spend</span>` : ""}</div>
+          <div class="hub-level">Level ${c.level} · Torment ${c.torment}${canSpendPoints(c) ? ` · <span class="glow-text">${c.attrPoints} attribute point${c.attrPoints > 1 ? "s" : ""} to spend</span>` : ""}</div>
         </div>
       </div>
       <div class="hub-res">
@@ -776,7 +782,7 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
           <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
           ${run.mode === "campaign" ? xpBarHtml(run.level, run.xp) : ""}
           <div class="run-res"><span class="res-inline ash"><span class="ash-cube"></span>${Math.floor(run.ash)}</span><span class="res-inline">Blood ×${run.inventory.consumables.blood_flask}</span><span class="res-inline">Hellfire ×${run.inventory.consumables.hellfire_flask}</span></div>
-          ${run.mode === "campaign" && run.attrPoints > 0 ? `<div class="form-hint">You have ${run.attrPoints} attribute point${run.attrPoints > 1 ? "s" : ""} to spend. Open INVENTORY → Character.</div>` : ""}
+          ${run.mode === "campaign" && canSpendPoints(run) ? `<div class="form-hint">You have ${run.attrPoints} attribute point${run.attrPoints > 1 ? "s" : ""} to spend. Open INVENTORY → Character.</div>` : ""}
           ${run.torment > 0 ? `<div class="torment-chip">TORMENT ${run.torment}</div>` : ""}
           <div class="bag-mini">${run.mode === "campaign" ? `Bag: ${run.inventory.items.length} / 30 items` : `Items: ${run.relics.length + 1}`} · ${run.stats.kills} kills · ${fmtTime(run.stats.time)}</div>
         </div>
@@ -853,7 +859,7 @@ export function shopScreenHtml(o: { run: RunState; shop: ShopOffer; sold: Set<nu
       </div>
       <div class="head-actions">
         <span class="res-pill ash"><span class="ash-cube"></span><b>${Math.floor(run.ash)}</b><span>ASH</span></span>
-        <button class="btn btn-ghost" data-action="shop-leave" data-fid="shop-leave">LEAVE →</button>
+        <button class="btn btn-ghost shop-leave-btn" data-action="shop-leave" data-fid="shop-leave"><span>LEAVE →</span><span class="btn-keys"><kbd>Esc</kbd><kbd class="gp">B</kbd></span></button>
       </div>
     </header>
     <div class="shop-layout">
@@ -1277,25 +1283,28 @@ export function overlayHtml(d: OverlayData): string {
   const context = `${esc(getAct(run.act).name)} · Depth ${run.depth}/8 · ${esc(ch.name)}${roguelike ? ` · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}` : ` · Level ${run.level}`}${mod ? ` · <b style="color:${mod.color}">${mod.name}</b>` : ""}`;
   const abandonLabel = d.confirmAbandon ? "CLICK AGAIN TO ABANDON" : "ABANDON RUN";
   const abandonHint = run.mode === "campaign" ? "Abandon keeps your gear, levels and Ash." : "Abandon ends the roguelike run.";
+  const menuTitle = d.inCombat ? "PAUSED" : "RUN MENU";
+  const closeLabel = d.inCombat ? "RESUME" : "BACK";
+  const closeVerb = d.inCombat ? "resume" : "back";
 
   return `
   <div class="overlay-backdrop">
     <div class="overlay-panel" role="dialog" aria-modal="true" aria-label="Paused">
       <div class="overlay-head">
         <div class="overlay-head-left">
-          <span class="overlay-title">PAUSED</span>
+          <span class="overlay-title">${menuTitle}</span>
           <span class="overlay-context">${context}</span>
         </div>
-        ${!roguelike && run.attrPoints > 0 ? `<span class="points-pill has">${run.attrPoints} ATTRIBUTE POINT${run.attrPoints > 1 ? "S" : ""} TO SPEND</span>` : ""}
+        ${!roguelike && canSpendPoints(run) ? `<span class="points-pill has">${run.attrPoints} ATTRIBUTE POINT${run.attrPoints > 1 ? "S" : ""} TO SPEND</span>` : ""}
       </div>
       <div class="overlay-tabs">${tabs.map(([id, label]) => `<button class="tab-btn ${activeTab === id ? "active" : ""}" data-action="overlay-tab" data-arg="${id}" data-fid="ov-tab-${id}">${label}</button>`).join("")}</div>
       <div class="overlay-body">${body}</div>
       <div class="overlay-foot">
         <div class="overlay-foot-left">
-          <button class="btn btn-primary btn-sm" data-action="overlay-close" data-fid="ov-resume" data-primary>RESUME</button>
+          <button class="btn btn-primary btn-sm" data-action="overlay-close" data-fid="ov-resume" data-primary>${closeLabel}</button>
           <button class="btn btn-sm btn-danger" data-action="overlay-abandon" data-fid="ov-abandon">${abandonLabel}</button>
         </div>
-        <span class="overlay-hint">${abandonHint} RT / LT or RB / LB switch tabs · Esc / B resumes</span>
+        <span class="overlay-hint">${abandonHint} · Q / E · LB / RB or LT / RT switch tabs · Esc / P / B ${closeVerb}</span>
       </div>
     </div>
   </div>`;
@@ -1305,12 +1314,13 @@ export function levelUpHtml(o: { run: RunState; stats: BuildStats }): string {
   const run = o.run;
   const ch = getCharacter(run.characterId);
   const points = run.attrPoints;
+  const maxedAll = !ATTRS.some((a) => run.baseAttrs[a] < ATTR_MAX);
   const cards = ATTRS.map((a) => {
     const info = ATTR_INFO[a];
     const base = run.baseAttrs[a];
     const bonus = ch.attrBonus[a] ?? 0;
     const total = o.stats.attrs[a];
-    const maxed = base >= ATTR_MAX;
+    const maxed = base >= ATTR_MAX || maxedAll;
     return `<button class="levelup-attr ${maxed ? "maxed" : ""}" data-action="levelup-attr" data-arg="${a}" data-fid="levelup-attr-${a}" ${points <= 0 || maxed ? "disabled" : ""}>
       <span class="la-tag">+1</span>
       <span class="la-name">${info.name}</span>
@@ -1324,11 +1334,11 @@ export function levelUpHtml(o: { run: RunState; stats: BuildStats }): string {
       <div class="levelup-head">
         <div class="kicker">CAMPAIGN · LEVEL ${run.level}</div>
         <h2>LEVEL UP!</h2>
-        <p class="levelup-sub">${points > 0 ? `You have <b>${points}</b> attribute point${points > 1 ? "s" : ""} to spend. Pick what to raise — nothing is assigned automatically.` : "All points spent. Back to the pit."}</p>
+        <p class="levelup-sub">${points > 0 && !maxedAll ? `You have <b>${points}</b> attribute point${points > 1 ? "s" : ""} to spend. Pick what to raise — nothing is assigned automatically.` : maxedAll ? "Every attribute is maxed. Back to the pit." : "All points spent. Back to the pit."}</p>
       </div>
       <div class="levelup-attrs">${cards}</div>
       <div class="levelup-foot">
-        ${points <= 0 ? `<button class="btn btn-primary btn-lg" data-action="levelup-continue" data-fid="levelup-continue" data-primary>CONTINUE</button>` : `<span class="levelup-hint">Choose an attribute to increase by +1${points > 1 ? ` (${points} points left)` : ""}</span>`}
+        ${points <= 0 || maxedAll ? `<button class="btn btn-primary btn-lg" data-action="levelup-continue" data-fid="levelup-continue" data-primary>CONTINUE</button>` : `<span class="levelup-hint">Choose an attribute to increase by +1${points > 1 ? ` (${points} points left)` : ""}</span>`}
       </div>
     </div>
   </div>`;

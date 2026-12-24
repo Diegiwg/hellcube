@@ -204,7 +204,7 @@ export function validateCreation(input: CreateCampaignInput): string | null {
     const v = input.baseAttrs[a];
     if (!Number.isInteger(v)) return "Attributes must be whole numbers.";
     if (v < ATTR_BASE) return "Attributes cannot go below 5.";
-    if (v > ATTR_MAX) return "Attributes cannot go above 12.";
+    if (v > ATTR_MAX) return `Attributes cannot go above ${ATTR_MAX}.`;
     spent += v - ATTR_BASE;
   }
   if (spent > ATTR_FREE_POINTS) return "You spent too many attribute points.";
