@@ -157,7 +157,7 @@ function perkCardHtml(perk: PerkDef, action: string, fid: string, note?: string)
 export function titleScreenHtml(o: { campaign: Campaign | null }): string {
   const has = !!o.campaign;
   const cont = o.campaign
-    ? `<button class="btn btn-primary btn-lg" data-action="continue" data-fid="menu-continue">CONTINUE — ${esc(o.campaign.name.toUpperCase())}</button>`
+    ? `<button class="btn btn-primary btn-lg" data-action="continue" data-fid="menu-continue" data-primary>CONTINUE — ${esc(o.campaign.name.toUpperCase())}</button>`
     : "";
   const sub = o.campaign
     ? `${esc(getCharacter(o.campaign.characterId).name)} · Level ${o.campaign.level} · Torment ${o.campaign.torment} · ${o.campaign.ash} Ash`
@@ -173,7 +173,7 @@ export function titleScreenHtml(o: { campaign: Campaign | null }): string {
       <p class="tagline">${sub}</p>
       <nav class="menu">
         ${cont}
-        <button class="btn btn-lg ${has ? "" : "btn-primary"}" data-action="new-campaign" data-fid="menu-new">${has ? "NEW CAMPAIGN" : "START CAMPAIGN"}</button>
+        <button class="btn btn-lg ${has ? "" : "btn-primary"}" data-action="new-campaign" data-fid="menu-new" data-primary>${has ? "NEW CAMPAIGN" : "START CAMPAIGN"}</button>
         <button class="btn btn-lg" data-action="roguelike" data-fid="menu-roguelike">ROGUELIKE RUN</button>
         <div class="menu-row">
           <button class="btn" data-action="howto" data-fid="menu-howto">HOW TO PLAY</button>
@@ -336,7 +336,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
         <h4>TRAITS</h4>
         <div class="trait-summary">${st.traits.length ? st.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits picked yet.</span>`}</div>
         ${st.error ? `<div class="form-error">${esc(st.error)}</div>` : ""}
-        <button class="btn btn-primary btn-lg btn-block" data-action="create-start" data-fid="create-start">BEGIN THE DESCENT</button>
+        <button class="btn btn-primary btn-lg btn-block" data-action="create-start" data-fid="create-start" data-primary>BEGIN THE DESCENT</button>
         <p class="side-note">You can reroll everything later by starting a new campaign. Progress is saved in this browser.</p>
       </aside>
     </div>
@@ -587,7 +587,7 @@ export function hubScreenHtml(d: HubData): string {
             <span class="tag">TORMENT ${c.torment}</span>
             <span>${c.torment === 0 ? "No Torment yet. Clear all three circles to raise it — each level adds new rules, not just bigger numbers." : `Enemies: +${Math.round(c.torment * 16)}% HP, +${Math.round(c.torment * 12)}% damage, +${Math.min(20, c.torment * 5)}% bullet speed, faster packs.${c.torment >= 2 ? " More elites join packs." : ""}${c.torment >= 4 ? " Every survival room rolls a modifier." : ""} Clear the campaign again to raise Torment further.`}</span>
           </div>
-          <button class="btn btn-primary btn-lg btn-block" data-action="hub-descend" data-fid="hub-descend">DESCEND INTO ${esc(getAct(d.startAct).name)}</button>
+          <button class="btn btn-primary btn-lg btn-block" data-action="hub-descend" data-fid="hub-descend" data-primary>DESCEND INTO ${esc(getAct(d.startAct).name)}</button>
           <p class="side-note">Death is not the end: you keep your gear, Ash (minus 20%), levels and stash. Only your run progress is lost.</p>
         </div>
         <aside class="hub-col-side">
@@ -736,7 +736,7 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
       const inner = `<span class="node-glyph">${info.icon}</span><span class="node-label">${n.type === "boss" ? "WARDEN" : info.name.toUpperCase()}</span>`;
       const style = `left:${x}%;top:${y}%`;
       if (available) {
-        nodesHtml.push(`<button class="${cls}" style="${style}" data-action="enter-node" data-arg="${n.id}" data-fid="node-${n.id}" title="${esc(info.name)} — ${esc(info.desc)}">${inner}</button>`);
+        nodesHtml.push(`<button class="${cls}" style="${style}" data-action="enter-node" data-arg="${n.id}" data-fid="node-${n.id}" data-primary title="${esc(info.name)} — ${esc(info.desc)}">${inner}</button>`);
       } else {
         nodesHtml.push(`<div class="${cls}" style="${style}" title="${esc(info.name)} — ${esc(info.desc)}">${inner}</div>`);
       }
@@ -1169,7 +1169,7 @@ export function optionsScreenHtml(o: { settings: Settings; campaignExists: boole
         <div class="kicker">TUNE THE PIT</div>
         <h2>OPTIONS</h2>
       </div>
-      <div class="head-actions"><button class="btn btn-ghost" data-action="options-back" data-fid="options-back">← BACK</button></div>
+      <div class="head-actions"><button class="btn btn-primary" data-action="options-back" data-fid="options-back" data-primary>← BACK</button></div>
     </header>
     <div class="options-grid">
       <div class="options-col">
@@ -1183,6 +1183,7 @@ export function optionsScreenHtml(o: { settings: Settings; campaignExists: boole
           <h3>GAMEPLAY</h3>
           ${toggleBtn("Screen shake", "shake", s.shake, "opt-shake")}
           ${toggleBtn("Damage numbers", "damageNumbers", s.damageNumbers, "opt-damage")}
+          ${toggleBtn("Reduce flashes", "reduceFlash", s.reduceFlash, "opt-reduceflash")}
           ${toggleBtn("Performance overlay", "showPerf", s.showPerf, "opt-perf")}
           <p class="opt-help">The overlay shows FPS, 1% / 0.1% lows, a frame-time graph, CPU breakdown (simulation, cube building, GL submit, HUD/UI), cube count and which GPU is rendering.</p>
         </section>
@@ -1291,7 +1292,7 @@ export function overlayHtml(d: OverlayData): string {
       <div class="overlay-body">${body}</div>
       <div class="overlay-foot">
         <div class="overlay-foot-left">
-          <button class="btn btn-primary btn-sm" data-action="overlay-close" data-fid="ov-resume">RESUME</button>
+          <button class="btn btn-primary btn-sm" data-action="overlay-close" data-fid="ov-resume" data-primary>RESUME</button>
           <button class="btn btn-sm btn-danger" data-action="overlay-abandon" data-fid="ov-abandon">${abandonLabel}</button>
         </div>
         <span class="overlay-hint">${abandonHint} RT / LT or RB / LB switch tabs · Esc / B resumes</span>
@@ -1347,6 +1348,7 @@ function optionsBodyHtml(o: { settings: Settings; campaignExists: boolean; confi
           <h3>GAMEPLAY</h3>
           ${toggleBtn("Screen shake", "shake", s.shake, "ov-opt-shake")}
           ${toggleBtn("Damage numbers", "damageNumbers", s.damageNumbers, "ov-opt-damage")}
+          ${toggleBtn("Reduce flashes", "reduceFlash", s.reduceFlash, "ov-opt-reduceflash")}
           ${toggleBtn("Performance overlay", "showPerf", s.showPerf, "ov-opt-perf")}
         </section>
         <section class="opt-section">

@@ -748,7 +748,7 @@ export class App {
       t = performance.now();
       this.renderer.end(cam, {
         time: arena.time,
-        flash: arena.flash,
+        flash: arena.flash * (this.settings.reduceFlash ? 0.25 : 1),
         flashColor: arena.flashColor,
         bloom: 1.15,
       });
@@ -1824,8 +1824,8 @@ export class App {
 
       // ----- Options -----
       case "opt-toggle": {
-        const key = arg as "muted" | "shake" | "damageNumbers" | "autoShoot" | "aimAssist" | "showPerf";
-        if (key === "muted" || key === "shake" || key === "damageNumbers" || key === "autoShoot" || key === "aimAssist" || key === "showPerf") {
+        const key = arg as "muted" | "shake" | "damageNumbers" | "autoShoot" | "aimAssist" | "showPerf" | "reduceFlash";
+        if (key === "muted" || key === "shake" || key === "damageNumbers" || key === "autoShoot" || key === "aimAssist" || key === "showPerf" || key === "reduceFlash") {
           this.settings[key] = !this.settings[key];
           this.applyAudioSettings();
           saveSettings(this.settings);
@@ -1835,7 +1835,7 @@ export class App {
           }
           if (key === "showPerf") this.perfOverlay.reset();
           this.sfx("click");
-          const short = key === "damageNumbers" ? "damage" : key === "autoShoot" ? "autoshoot" : key === "aimAssist" ? "aimassist" : key === "showPerf" ? "perf" : key;
+          const short = key === "damageNumbers" ? "damage" : key === "autoShoot" ? "autoshoot" : key === "aimAssist" ? "aimassist" : key === "showPerf" ? "perf" : key === "reduceFlash" ? "reduceflash" : key;
           this.renderAll(this.overlay ? `ov-opt-${short}` : `opt-${short}`);
         }
         break;

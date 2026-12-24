@@ -43,7 +43,9 @@ Everything you see in combat is assembled from cubes (WebGL2). Static arena shel
 - **Distinct bosses** — each Warden has a signature pattern (Butcher's blade-line **Cleave**, Glutton's bullet-eating **Devour**, Crowned's counter-rotating **Mirror** spirals) and every pattern is preceded by a visible **cast telegraph** on the floor.
 - **Game feel** — hit-stop, screen shake (toggleable), knockback, critical hits, floating damage numbers, blood decals, gibs, dash afterimages, HDR bloom, baked SFX/music pack (4 looping tracks + 24 SFX, with a procedural WebAudio fallback) and a dark pulsing soundtrack.
 - **Input** — keyboard + mouse and gamepad (standard mapping), with full UI navigation on both, plus **Auto Shoot** and **Aim Assist** options that can be disabled for fully manual aim + fire.
+- **Accessibility** — screen shake, damage numbers, reduce-flashes toggle, full keyboard + gamepad navigation with visible focus, scalable UI.
 - **In-game dev console** — freeze, frame stepping, timescale, god mode, spawning, item generation, jumping into rooms and more (see below).
+- **Agent skills** — a curated game-dev/UI/roguelike skill set lives in `.opencode/skills/` and the full GameSkill pack is installed locally in `.agents/skills/`; see [`docs/SKILLS.md`](docs/SKILLS.md).
 - **Persistence** — campaign and settings are saved in `localStorage`.
 
 ---

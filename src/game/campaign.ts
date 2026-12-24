@@ -42,6 +42,8 @@ export interface Settings {
   aimAssist: boolean;
   /** Performance overlay (FPS, lows, frame-time graph, CPU breakdown, GPU info). */
   showPerf: boolean;
+  /** Accessibility: soften full-screen damage/pickup flashes. */
+  reduceFlash: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoShoot: true,
   aimAssist: true,
   showPerf: false,
+  reduceFlash: false,
 };
 
 const CAMPAIGN_KEY = "hellcube.campaign.v1";
@@ -96,6 +99,7 @@ export function loadSettings(): Settings {
       autoShoot: parsed.autoShoot !== false,
       aimAssist: parsed.aimAssist !== false,
       showPerf: parsed.showPerf === true,
+      reduceFlash: parsed.reduceFlash === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

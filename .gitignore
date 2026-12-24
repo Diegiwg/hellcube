@@ -4,3 +4,4 @@ dist/
 *.log
 tests/__screenshots__/
 tests/.tmp/
+.agents/skills/
