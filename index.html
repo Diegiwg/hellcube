@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0b0509" />
+    <meta name="description" content="HELLCUBE — a cube-built bullet-hell roguelike. Descend through Hell, die, get better gear, repeat." />
+    <title>HELLCUBE</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="gl" aria-label="HELLCUBE game view"></canvas>
+      <div id="vignette-ui" aria-hidden="true"></div>
+      <div id="floaters" aria-hidden="true"></div>
+      <div id="hud" aria-live="off"></div>
+      <div id="ui"></div>
+      <div id="overlay"></div>
+      <div id="toast" role="status"></div>
+      <div id="boot">
+        <div class="boot-cube"></div>
+        <p>WAKING THE PIT…</p>
+      </div>
+    </div>
+    <noscript>HELLCUBE needs JavaScript and WebGL2 to run.</noscript>
+    <script src="./bundle.js" defer></script>
+  </body>
+</html>
