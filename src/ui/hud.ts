@@ -24,6 +24,9 @@ interface HudRefs {
   fire: HTMLElement;
   act: HTMLElement;
   wave: HTMLElement;
+  purge: HTMLElement;
+  purgeFill: HTMLElement;
+  purgeText: HTMLElement;
   mod: HTMLElement;
   boss: HTMLElement;
   bossName: HTMLElement;
@@ -77,6 +80,7 @@ export class Hud {
         </div>
         <div class="hud-center">
           <div class="hud-room"><span class="hud-act"></span><span class="hud-wave"></span></div>
+          <div class="hud-purge" hidden><div class="purge-fill"></div><span class="purge-text">PURGE 0/14</span></div>
           <div class="hud-mod" hidden></div>
           <div class="hud-boss" hidden>
             <div class="boss-name-row"><span class="boss-name"></span><span class="boss-phase"></span></div>
@@ -117,6 +121,9 @@ export class Hud {
       fire: q(".flask-chip.fire .flask-count"),
       act: q(".hud-act"),
       wave: q(".hud-wave"),
+      purge: q(".hud-purge"),
+      purgeFill: q(".purge-fill"),
+      purgeText: q(".purge-text"),
       mod: q(".hud-mod"),
       boss: q(".hud-boss"),
       bossName: q(".boss-name"),
@@ -233,6 +240,15 @@ export class Hud {
     r.wave.textContent = arena.roomLabel;
     const surv = arena.survivalInfo;
     r.wave.classList.toggle("urgent", !!surv && surv.urgent);
+    if (surv) {
+      r.purge.hidden = false;
+      const pct = clamp(surv.purge / surv.purgeGoal, 0, 1);
+      r.purgeFill.style.width = `${pct * 100}%`;
+      r.purgeText.textContent = `PURGE ${surv.purge}/${surv.purgeGoal}`;
+      r.purge.classList.toggle("almost", pct >= 0.75);
+    } else {
+      r.purge.hidden = true;
+    }
     const mod = arena.roomModifierDef();
     if (mod) {
       r.mod.hidden = false;

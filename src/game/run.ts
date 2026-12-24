@@ -13,6 +13,7 @@ import {
   starterWeapon,
 } from "./data/items";
 import { FINAL_ACT, RoomModifierId, getAct, itemLevelFor, rollRoomModifier } from "./data/acts";
+import { PerkDef, rollPerk } from "./data/perks";
 import { ActMap, MapNode, findNode, generateActMap } from "./map";
 import { computeStats } from "./stats";
 import { Campaign } from "./campaign";
@@ -23,6 +24,8 @@ export interface RewardOffer {
   items: Item[];
   ash: number;
   consumable?: ConsumableId;
+  /** Optional run perk offered alongside the items (one more card in the reward screen). */
+  perk: PerkDef | null;
   title: string;
   subtitle: string;
 }
@@ -57,6 +60,8 @@ export interface RunState {
   equipment: Equipment;
   /** Roguelike only: armor/trinket items stacked permanently onto the Heel (no bag in roguelike). */
   relics: Item[];
+  /** Run-scoped triggered perks (picked from rewards / altars). */
+  perks: string[];
   act: number;
   /** 1-based depth of the current (or next) node inside the act. */
   depth: number;
@@ -101,6 +106,7 @@ export function runMaxHp(run: RunState): number {
 function baseRunFields(): Omit<RunState, "mode" | "heroName" | "seed" | "rng" | "characterId" | "traits" | "baseAttrs" | "level" | "xp" | "attrPoints" | "ash" | "inventory" | "equipment" | "act" | "depth" | "map" | "current" | "available" | "nodeType" | "hp" | "torment" | "startedAct"> {
   return {
     relics: [],
+    perks: [],
     roomModifier: null,
     secondWindUsed: false,
     stats: { kills: 0, rooms: 0, time: 0, ashEarned: 0, damageDealt: 0 },
@@ -261,7 +267,7 @@ export function enterNode(run: RunState, nodeId: string): MapNode | null {
   run.nodeType = node.type;
   run.depth = node.row + 1;
   run.available = [];
-  run.roomModifier = rollRoomModifier(run.rng, run.depth, node.type);
+  run.roomModifier = rollRoomModifier(run.rng, run.depth, node.type, run.torment);
   return node;
 }
 
@@ -314,9 +320,12 @@ export function createReward(run: RunState, source: "battle" | "elite" | "treasu
   let consumable: ConsumableId | undefined;
   if (source === "treasure") consumable = rng.chance(0.6) ? "blood_flask" : "hellfire_flask";
   else if (source === "elite" && rng.chance(0.5)) consumable = rng.chance(0.55) ? "blood_flask" : "hellfire_flask";
+  // Perks show up often in elite/cache rewards and occasionally after normal rooms.
+  const perkChance = source === "elite" ? 0.75 : source === "treasure" ? 0.55 : 0.28;
+  const perk = rng.chance(perkChance) ? rollPerk(rng, run.perks) : null;
   const title = source === "elite" ? "CHAMPION SLAIN" : source === "treasure" ? "CACHE OPENED" : "ROOM CLEARED";
   const subtitle = source === "elite" ? "The pit pays well for champions. Take your pick." : source === "treasure" ? "Somebody died rich. Their loss." : "Pick one, or skip it for extra Ash.";
-  return { items, ash, consumable, title, subtitle };
+  return { items, ash, consumable, perk, title, subtitle };
 }
 
 export function skipRewardAsh(run: RunState): number {
@@ -347,6 +356,23 @@ export function applyRoguelikeItem(run: RunState, item: Item): { note: string; k
   return { note, kind };
 }
 
+/** Takes the perk offered by the pending reward instead of an item. */
+export function claimPerk(run: RunState, perkId: string): { ashGained: number; note: string } {
+  const offer = run.pendingReward;
+  if (!offer || !offer.perk || offer.perk.id !== perkId) return { ashGained: 0, note: "" };
+  if (!run.perks.includes(perkId)) run.perks.push(perkId);
+  const ashGained = offer.ash;
+  let note = `Perk gained: ${offer.perk.name}.`;
+  if (offer.consumable) {
+    addConsumable(run.inventory, offer.consumable, 1);
+    note += ` Found 1 ${CONSUMABLE_DEFS[offer.consumable].name}.`;
+  }
+  run.ash += ashGained;
+  run.stats.ashEarned += ashGained;
+  run.pendingReward = null;
+  return { ashGained, note };
+}
+
 /** Applies a reward choice. Pass null to skip (grants skipAsh). */
 export function claimReward(run: RunState, item: Item | null): { ashGained: number; note: string } {
   const offer = run.pendingReward;
@@ -364,6 +390,8 @@ export function claimReward(run: RunState, item: Item | null): { ashGained: numb
         const sold = sellPrice(item);
         ashGained += sold;
         note = `Bag full — ${item.name} was auto-sold for ${sold} Ash.`;
+      } else {
+        note = `${item.name} added to your bag — press I to equip.`;
       }
     }
     if (offer.consumable) {

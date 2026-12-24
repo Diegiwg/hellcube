@@ -463,6 +463,37 @@ export function drawPickups(r: CubeSink, pickups: Pickup[], time: number): void 
   }
 }
 
+/** Boss pattern wind-up tell: a pulsing ring (and warning square for heavy patterns) on the floor. */
+export function drawCastTelegraph(
+  r: CubeSink,
+  x: number,
+  z: number,
+  pattern: string | null,
+  stateT: number,
+  total: number,
+  time: number,
+  radius: number,
+): void {
+  const k = clamp(1 - stateT / total, 0, 1);
+  const color = pattern === "cleave" ? 0xff7a2a : pattern === "devour" ? 0xa6ff3a : pattern === "mirror" ? 0xff4ad8 : 0xffd24a;
+  const rr = radius + 0.55 + (1 - k) * 0.7;
+  const n = 16;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU + time * (pattern === "mirror" ? -2.5 : 2.5);
+    const s = 0.17 + 0.06 * Math.sin(time * 18 + i);
+    r.cube(x + Math.sin(a) * rr, 0.05, z + Math.cos(a) * rr, s, 0.04, 0.12, rgb(color), -a, 0.9);
+  }
+  if (pattern === "cleave" || pattern === "devour") {
+    const size = (radius * 2 + 1.5) * (0.7 + 0.3 * k);
+    const half = size / 2;
+    const th = 0.08;
+    r.cube(x, 0.045, z - half, size, 0.03, th, rgb(color), 0, 0.8);
+    r.cube(x, 0.045, z + half, size, 0.03, th, rgb(color), 0, 0.8);
+    r.cube(x - half, 0.045, z, th, 0.03, size, rgb(color), 0, 0.8);
+    r.cube(x + half, 0.045, z, th, 0.03, size, rgb(color), 0, 0.8);
+  }
+}
+
 export function drawSpawnTelegraph(
   r: CubeSink,
   x: number,

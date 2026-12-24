@@ -226,7 +226,7 @@ export const ATTR_FREE_POINTS = 8;
 export const TRAIT_PICKS = 2;
 export const MAX_LEVEL = 30;
 
-export type NodeType = "battle" | "elite" | "shop" | "rest" | "treasure" | "boss";
+export type NodeType = "battle" | "elite" | "shop" | "rest" | "treasure" | "event" | "boss";
 
 export const NODE_INFO: Record<NodeType, { name: string; icon: string; desc: string; color: string }> = {
   battle: { name: "Slaughter", icon: "⚔", desc: "Endless packs. Hold out until the timer runs out.", color: "#d9d2c7" },
@@ -234,6 +234,7 @@ export const NODE_INFO: Record<NodeType, { name: string; icon: string; desc: str
   shop: { name: "Market", icon: "◈", desc: "A hooded merchant sells weapons, gear and blood.", color: "#74e08a" },
   rest: { name: "Bonfire", icon: "▲", desc: "Catch your breath. Heal, or feed the fire.", color: "#ff7a3a" },
   treasure: { name: "Cache", icon: "▣", desc: "A forgotten stash of the dead.", color: "#ffd76a" },
+  event: { name: "Altar", icon: "❖", desc: "A blood bargain: take a permanent run perk for a price.", color: "#ff8fb3" },
   boss: { name: "Warden", icon: "☠", desc: "The master of this circle of Hell.", color: "#ff4d4d" },
 };
 

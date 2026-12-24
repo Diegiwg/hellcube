@@ -33,7 +33,9 @@ import {
 } from "./game/data/items";
 import { FINAL_ACT, getAct, itemLevelFor } from "./game/data/acts";
 import { Campaign, Settings, createCampaign, deleteCampaign, loadCampaign, loadSettings, saveCampaign, saveSettings, validateCreation } from "./game/campaign";
-import { RunState, ShopOffer, addConsumable, advanceAct, applyRoguelikeItem, claimReward, createReward, createShop, enterNode, equipFromBag, finishNode, runMaxHp, sellBagItem, sellConsumable, spendAttrPoint, startCampaignRun, startRoguelikeRun, syncRunToCampaign, unequipSlot } from "./game/run";
+import { RunState, ShopOffer, addConsumable, advanceAct, applyRoguelikeItem, claimPerk, claimReward, createReward, createShop, enterNode, equipFromBag, finishNode, runMaxHp, sellBagItem, sellConsumable, spendAttrPoint, startCampaignRun, startRoguelikeRun, syncRunToCampaign, unequipSlot } from "./game/run";
+import { PERKS, PerkDef, getPerk, rollPerk } from "./game/data/perks";
+import { emptyTelemetry, formatTelemetry, loadTelemetry, recordRunTelemetry, saveTelemetry } from "./game/telemetry";
 import { computeStats, xpToNext } from "./game/stats";
 import { Arena, PlayerState } from "./game/arena";
 import * as models from "./game/models";
@@ -56,12 +58,13 @@ import {
   rewardScreenHtml,
   rlPreviewHtml,
   roguelikeScreenHtml,
+  eventScreenHtml,
   shopScreenHtml,
   titleScreenHtml,
   victoryScreenHtml,
 } from "./ui/screens";
 
-type Screen = "title" | "create" | "roguelike" | "hub" | "map" | "reward" | "shop" | "rest" | "death" | "victory" | "howto" | "options" | "combat";
+type Screen = "title" | "create" | "roguelike" | "hub" | "map" | "reward" | "shop" | "rest" | "event" | "death" | "victory" | "howto" | "options" | "combat";
 
 interface OverlayState {
   tab: OverlayTab;
@@ -135,6 +138,7 @@ export class App {
   shopSold = new Set<number>();
   shopHealUsed = false;
   restChoice: "heal" | "temper" | null = null;
+  pendingEvent: { perk: PerkDef; ash: number } | null = null;
   confirmAbandon = false;
   confirmErase = false;
   deathAshLost = 0;
@@ -535,6 +539,9 @@ export class App {
       return;
     }
     switch (this.screen) {
+      case "event":
+        // The altar demands a choice.
+        break;
       case "create":
       case "roguelike":
         this.screen = "title";
@@ -631,6 +638,9 @@ export class App {
         break;
       case "rest":
         if (run) html = restScreenHtml({ run, choice: this.restChoice, stats: this.runStats() });
+        break;
+      case "event":
+        if (run && this.pendingEvent) html = eventScreenHtml({ run, perk: this.pendingEvent.perk, ash: this.pendingEvent.ash, stats: this.runStats() });
         break;
       case "death":
         if (run) html = deathScreenHtml({ run, ashLost: this.deathAshLost });
@@ -1077,6 +1087,7 @@ export class App {
     if (!this.run) return;
     const node = enterNode(this.run, nodeId);
     if (!node) return;
+    this.pendingEvent = null;
     this.sfx("confirm");
     switch (node.type) {
       case "battle":
@@ -1101,6 +1112,20 @@ export class App {
         this.screen = "rest";
         this.renderAll("rest-heal");
         break;
+      case "event": {
+        const perk = rollPerk(this.run.rng, this.run.perks);
+        if (perk) {
+          this.pendingEvent = { perk, ash: 18 + this.run.depth * 4 + this.run.act * 6 };
+          this.screen = "event";
+          this.renderAll("event-perk");
+        } else {
+          // All perks already owned: the altar pays out a cache instead.
+          this.run.pendingReward = createReward(this.run, "treasure");
+          this.screen = "reward";
+          this.renderAll("reward-0");
+        }
+        break;
+      }
     }
   }
 
@@ -1186,6 +1211,7 @@ export class App {
       this.campaign.ash = Math.max(0, run.ash);
       saveCampaign(this.campaign);
     }
+    recordRunTelemetry(run, "death");
     this.deathAshLost = ashLost;
     this.screen = "death";
     this.sfx("back");
@@ -1204,6 +1230,7 @@ export class App {
       this.campaign.unlockedAct = FINAL_ACT;
       saveCampaign(this.campaign);
     }
+    recordRunTelemetry(run, "win");
     this.screen = "victory";
     this.overlay = null;
     this.arena = null;
@@ -1216,6 +1243,7 @@ export class App {
   private abandonRun(): void {
     if (!this.run) return;
     const run = this.run;
+    recordRunTelemetry(run, "abandon");
     this.closeOverlay();
     if (run.mode === "campaign" && this.campaign) {
       this.finalizeCampaignStats(run);
@@ -1265,6 +1293,14 @@ export class App {
     const res = claimReward(this.run, item);
     if (res.note) this.toast(res.note);
     this.sfx(item ? "equip" : "coin");
+    this.finishCurrentNodeAndMap();
+  }
+
+  private finishPerk(perkId: string): void {
+    if (!this.run?.pendingReward) return;
+    const res = claimPerk(this.run, perkId);
+    if (res.note) this.toast(res.note);
+    this.sfx("equip");
     this.finishCurrentNodeAndMap();
   }
 
@@ -1586,6 +1622,9 @@ export class App {
         this.finishReward(item);
         break;
       }
+      case "pick-perk":
+        this.finishPerk(arg);
+        break;
       case "skip-reward":
         this.finishReward(null);
         break;
@@ -1718,6 +1757,31 @@ export class App {
       case "rest-leave":
         this.leaveRest();
         break;
+
+      // ----- Altar event -----
+      case "event-perk": {
+        if (!this.run || !this.pendingEvent) break;
+        const perk = this.pendingEvent.perk;
+        this.run.perks.push(perk.id);
+        const cost = Math.max(1, Math.round(this.run.hp * 0.25));
+        this.run.hp = Math.max(1, this.run.hp - cost);
+        this.pendingEvent = null;
+        this.sfx("equip");
+        this.toast(`Perk gained: ${perk.name} (-${cost} HP).`, 2.8);
+        this.finishCurrentNodeAndMap();
+        break;
+      }
+      case "event-leave": {
+        if (!this.run || !this.pendingEvent) break;
+        const ash = this.pendingEvent.ash;
+        this.run.ash += ash;
+        this.run.stats.ashEarned += ash;
+        this.pendingEvent = null;
+        this.sfx("coin");
+        this.toast(`+${ash} Ash.`, 2);
+        this.finishCurrentNodeAndMap();
+        break;
+      }
 
       // ----- End screens -----
       case "death-hub":
@@ -1916,6 +1980,8 @@ export class App {
           "  perf [on|off|toggle|reset]   performance overlay / print a perf snapshot",
           "  assets                       show the baked binary asset pack status",
           "  audio                        show the audio pipeline status (baked pack vs procedural synth)",
+          "  perk [id|list]               list perks or grant one to the current run",
+          "  telemetry [reset]            show or reset aggregated run telemetry",
           "  state                        print current state",
         ].join("\n");
       case "freeze": {
@@ -2152,7 +2218,7 @@ export class App {
       case "node": {
         // Jump straight into a room type (dev/testing): battle, elite, boss, treasure, shop, rest.
         const type = (a1 ?? "shop").toLowerCase();
-        if (!["battle", "elite", "boss", "treasure", "shop", "rest"].includes(type)) return "usage: node <battle|elite|boss|treasure|shop|rest> [depth] [act]";
+        if (!["battle", "elite", "boss", "treasure", "shop", "rest", "event"].includes(type)) return "usage: node <battle|elite|boss|treasure|shop|rest|event> [depth] [act]";
         if (!this.run) this.run = startRoguelikeRun(this.rlSelected || "heel");
         const run = this.run;
         const depth = clamp(parseInt(a2 ?? "4", 10) || 4, 1, 8);
@@ -2165,6 +2231,7 @@ export class App {
         run.available = [];
         run.pendingReward = null;
         run.pendingShop = null;
+        this.pendingEvent = null;
         this.arena = null;
         this.hud.detach();
         this.closeOverlay();
@@ -2182,6 +2249,11 @@ export class App {
           this.shopHealUsed = false;
           this.screen = "shop";
           this.renderAll("shop-buy-0");
+        } else if (type === "event") {
+          const perk = rollPerk(run.rng, run.perks) ?? PERKS[0];
+          this.pendingEvent = { perk, ash: 18 + run.depth * 4 + run.act * 6 };
+          this.screen = "event";
+          this.renderAll("event-perk");
         } else {
           this.restChoice = null;
           this.screen = "rest";
@@ -2335,16 +2407,33 @@ export class App {
         if (this.assets.manifest?.audio) lines.push(`pack: assets/${this.assets.manifest.audio.file} (${(this.assets.manifest.audio.bytes / 1024).toFixed(0)} KB, ${this.assets.manifest.audio.codec}, ${this.assets.manifest.audio.count} assets)`);
         return lines.join("\n");
       }
+      case "perk": {
+        if (!a1 || a1 === "list") return PERKS.map((p) => `${p.id} — ${p.name}: ${p.desc}`).join("\n");
+        const pk = getPerk(a1);
+        if (!pk) return `Unknown perk "${a1}". Try: ${PERKS.map((p) => p.id).join(", ")}`;
+        if (!this.run) return "No active run.";
+        if (!this.run.perks.includes(pk.id)) this.run.perks.push(pk.id);
+        if (this.arena) this.arena.refreshPerks();
+        this.afterStateChange();
+        return `perk=${pk.id} (${pk.name})`;
+      }
+      case "telemetry": {
+        if (a1 === "reset") {
+          saveTelemetry(emptyTelemetry());
+          return "telemetry reset";
+        }
+        return formatTelemetry(loadTelemetry()).join("\n");
+      }
       case "state":
       case "info": {
         const lines = [`screen=${this.screen} overlay=${this.overlay?.tab ?? "none"} devOpen=${this.dev.open} fps=${this.debug.fps} frozen=${this.debug.frozen} speed=${this.debug.timeScale} god=${this.debug.god}`];
         if (this.run) {
-          lines.push(`run: mode=${this.run.mode} char=${this.run.characterId} act=${this.run.act} depth=${this.run.depth} node=${this.run.nodeType} hp=${this.run.hp.toFixed(0)}/${runMaxHp(this.run)} level=${this.run.level} ash=${this.run.ash} bag=${this.run.inventory.items.length} relics=${this.run.relics.length} avail=[${this.run.available.join(",")}]`);
+          lines.push(`run: mode=${this.run.mode} char=${this.run.characterId} act=${this.run.act} depth=${this.run.depth} node=${this.run.nodeType} hp=${this.run.hp.toFixed(0)}/${runMaxHp(this.run)} level=${this.run.level} ash=${this.run.ash} bag=${this.run.inventory.items.length} relics=${this.run.relics.length} perks=${this.run.perks.join(",") || "none"} avail=[${this.run.available.join(",")}]`);
         }
         if (this.campaign) lines.push(`campaign: ${this.campaign.name} (${this.campaign.characterId}) lvl=${this.campaign.level} ash=${this.campaign.ash} torment=${this.campaign.torment} unlockedAct=${this.campaign.unlockedAct} runs=${this.campaign.stats.runs} wins=${this.campaign.stats.wins}`);
         if (this.arena) {
           const surv = this.arena.survival ? `timer=${this.arena.timeLeft.toFixed(1)}s/${this.arena.surviveDuration}s` : `timer=boss`;
-          lines.push(`arena: phase=${this.arena.phase} ${surv} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp} shell=${this.arena.shellSource ?? "pending"}`);
+          lines.push(`arena: phase=${this.arena.phase} ${surv} purge=${this.arena.purge}/${this.arena.purgeGoal} enemies=${this.arena.enemies.length} bullets=${this.arena.bullets.length} layout=${this.arena.layout} mod=${this.arena.modifiers.join(",") || "none"} hp=${this.arena.player.hp.toFixed(0)}/${this.arena.player.maxHp} shell=${this.arena.shellSource ?? "pending"}`);
         }
         return lines.join("\n");
       }

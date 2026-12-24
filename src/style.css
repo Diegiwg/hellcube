@@ -4895,3 +4895,217 @@ input[type="range"].opt-range {
 .create-summary .btn-lg {
   margin-top: 2px;
 }
+
+/* ==========================================================================
+   GAME DESIGN PASS — purge meter, perks, deltas, altar, end-screen build
+   ========================================================================== */
+.hud-purge {
+  position: relative;
+  width: 168px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 215, 106, 0.4);
+  background: rgba(8, 5, 8, 0.72);
+  overflow: hidden;
+}
+.hud-purge .purge-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, #b97a1e, #ffd76a);
+  transition: width 0.12s linear;
+}
+.hud-purge .purge-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: #fff8e6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+}
+.hud-purge.almost {
+  border-color: #ffe9a8;
+  box-shadow: 0 0 12px rgba(255, 215, 106, 0.45);
+}
+.hud-purge.almost .purge-fill {
+  background: linear-gradient(90deg, #ffb347, #fff3b0);
+}
+
+.item-delta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid #33262e;
+}
+.item-delta .delta-label {
+  font-family: var(--font-display);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #b9aca2;
+  margin-right: 2px;
+}
+.item-delta span.up {
+  font-size: 10.5px;
+  color: #8ff0a2;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.item-delta span.down {
+  font-size: 10.5px;
+  color: #ff7a70;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.reward-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 14px;
+}
+.reward-cards > .item-card-btn,
+.reward-cards > .item-card {
+  flex: 0 1 250px;
+  max-width: 270px;
+  min-width: 210px;
+  display: flex;
+}
+.reward-cards .item-card-btn .item-card {
+  width: 100%;
+}
+.reward-cards.with-perk > .item-card-btn {
+  flex-basis: 228px;
+}
+.perk-card {
+  border-color: #ffd76a !important;
+  background: linear-gradient(180deg, #33281a, #1a130d) !important;
+}
+.perk-card .item-badge {
+  background: linear-gradient(180deg, #ffe38a, #d9a441);
+  color: #1a1006;
+}
+.perk-card .item-stats {
+  color: #ffe9b8;
+}
+
+.perk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.perk-row {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 215, 106, 0.32);
+  background: rgba(255, 215, 106, 0.06);
+}
+.perk-tag {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #1a1006;
+  background: linear-gradient(180deg, #ffe38a, #d9a441);
+  border-radius: 3px;
+  padding: 2px 5px;
+  margin-top: 1px;
+}
+.perk-row b {
+  display: block;
+  font-size: 12px;
+  color: #ffe9b8;
+  line-height: 1.25;
+  margin-bottom: 2px;
+}
+.perk-row p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.42;
+  color: #d9ccbf;
+}
+.perk-chip {
+  font-family: var(--font-display);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: #ffe9b8;
+  background: rgba(255, 215, 106, 0.12);
+  border: 1px solid rgba(255, 215, 106, 0.45);
+  border-radius: 3px;
+  padding: 3px 6px;
+}
+
+.event-screen .rest-card {
+  max-width: 360px;
+}
+.event-card-tag {
+  font-family: var(--font-display);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: #ff8fb3;
+}
+.event-card[data-action="event-leave"] .event-card-tag {
+  color: #ffd76a;
+}
+.event-cost {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff7a70;
+}
+
+.end-build {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  padding: 9px 14px;
+  border-radius: 8px;
+  background: rgba(8, 5, 8, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  max-width: 100%;
+}
+.end-build-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.end-build-weapon {
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: #ffe9b8;
+  letter-spacing: 0.03em;
+}
+.end-build-meta {
+  font-size: 12.5px;
+  color: #cfc2b7;
+}
+.end-build-perks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+.end-goal {
+  margin: 0;
+  font-size: 13px;
+  color: #ffd76a;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}

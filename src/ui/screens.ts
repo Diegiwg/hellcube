@@ -5,7 +5,8 @@ import { ACTS, FINAL_ACT, ROOM_MODIFIERS, getAct } from "../game/data/acts";
 import { ActMap, MapNode } from "../game/map";
 import { Campaign, Settings } from "../game/campaign";
 import { RewardOffer, RunState, ShopOffer, skipRewardAsh } from "../game/run";
-import { xpToNext } from "../game/stats";
+import { computeStats, xpToNext } from "../game/stats";
+import { PerkDef, getPerk } from "../game/data/perks";
 import { LAYOUT_INFO } from "../game/layout";
 import { heroPortraitHtml, iconHtml } from "./icons";
 
@@ -56,6 +57,8 @@ export interface ItemCardOpts {
   showBlurb?: boolean;
   /** Extra hint line under the stats (e.g. roguelike "Replaces ..." / "Stacks permanently"). */
   note?: string;
+  /** Extra raw HTML rendered under the stats (used for stat deltas vs current gear). */
+  extraHtml?: string;
 }
 
 export function itemCardHtml(item: Item, opts: ItemCardOpts = {}): string {
@@ -77,6 +80,7 @@ export function itemCardHtml(item: Item, opts: ItemCardOpts = {}): string {
       </div>
     </div>
     <div class="item-stats">${lines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+    ${opts.extraHtml ?? ""}
     ${opts.note ? `<div class="item-note">${esc(opts.note)}</div>` : ""}
     ${opts.showBlurb !== false && !opts.compact ? `<div class="item-blurb">${esc(item.blurb)}</div>` : ""}
     ${actions ? `<div class="item-actions">${actions}</div>` : ""}
@@ -86,6 +90,64 @@ export function itemCardHtml(item: Item, opts: ItemCardOpts = {}): string {
     return `<button class="item-card-btn" data-action="${opts.clickable.action}" data-arg="${esc(opts.clickable.arg)}" data-fid="${esc(opts.clickable.fid)}" ${opts.clickable.disabled ? "disabled" : ""}><div class="${cls}">${inner}</div></button>`;
   }
   return `<div class="${cls}">${inner}</div>`;
+}
+
+/** Compact "what changes if you take this" chips, compared against the current run build. */
+function itemDeltaHtml(run: RunState, item: Item, before: BuildStats): string {
+  let equipment = run.equipment;
+  let relics = run.relics;
+  if (run.mode === "roguelike") {
+    if (item.slot === "weapon") equipment = { ...run.equipment, weapon: item };
+    else relics = [...run.relics, item];
+  } else {
+    equipment = { ...run.equipment, [item.slot]: item };
+  }
+  const after = computeStats({ characterId: run.characterId, traits: run.traits, baseAttrs: run.baseAttrs, level: run.level, equipment, relics });
+  const parts: string[] = [];
+  const pct = (label: string, a: number, b: number): void => {
+    const d = b - a;
+    if (Math.abs(d) < 1e-6) return;
+    parts.push(`<span class="${d > 0 ? "up" : "down"}">${label} ${Math.round(b * 100)}%</span>`);
+  };
+  const flat = (label: string, a: number, b: number, digits = 0): void => {
+    const d = b - a;
+    if (Math.abs(d) < 1e-6) return;
+    parts.push(`<span class="${d > 0 ? "up" : "down"}">${label} ${b.toFixed(digits)}</span>`);
+  };
+  if (item.weapon && item.slot === "weapon" && run.equipment.weapon?.weapon) {
+    const cur = run.equipment.weapon.weapon;
+    parts.push(`<span class="${item.weapon.damage >= cur.damage ? "up" : "down"}">DMG ${Math.round(cur.damage)} → ${Math.round(item.weapon.damage)}</span>`);
+  }
+  flat("HP", before.maxHp, after.maxHp);
+  pct("DMG", before.damageMult, after.damageMult);
+  pct("Rate", before.fireRateMult, after.fireRateMult);
+  if (Math.abs(after.critChance - before.critChance) > 1e-6) parts.push(`<span class="${after.critChance > before.critChance ? "up" : "down"}">Crit ${Math.round(after.critChance * 100)}%</span>`);
+  flat("Speed", before.moveSpeed, after.moveSpeed, 1);
+  flat("Dash", before.dashCd, after.dashCd, 2);
+  if (Math.abs(after.armor - before.armor) > 1e-6) parts.push(`<span class="${after.armor > before.armor ? "up" : "down"}">Armor ${Math.round(after.armor * 100)}%</span>`);
+  if (Math.abs(after.lifesteal - before.lifesteal) > 1e-6) parts.push(`<span class="${after.lifesteal > before.lifesteal ? "up" : "down"}">Lifesteal ${(after.lifesteal * 100).toFixed(1)}%</span>`);
+  if (after.extraProjectiles !== before.extraProjectiles) parts.push(`<span class="${after.extraProjectiles > before.extraProjectiles ? "up" : "down"}">Projectiles ${after.extraProjectiles}</span>`);
+  if (after.extraPierce !== before.extraPierce) parts.push(`<span class="${after.extraPierce > before.extraPierce ? "up" : "down"}">Pierce ${after.extraPierce}</span>`);
+  if (!parts.length) return "";
+  return `<div class="item-delta"><span class="delta-label">${run.mode === "roguelike" ? "NOW" : "IF EQUIPPED"}</span>${parts.join("")}</div>`;
+}
+
+function perkCardHtml(perk: PerkDef, action: string, fid: string, note?: string): string {
+  return `<button class="item-card-btn" data-action="${action}" data-arg="${perk.id}" data-fid="${fid}">
+    <div class="item-card perk-card r-epic">
+      <div class="item-badge">PERK</div>
+      <div class="item-top">
+        <div class="item-icon">${iconHtml(perk.icon)}</div>
+        <div class="item-heading">
+          <div class="item-name" style="color:#ffd76a">${esc(perk.name)}</div>
+          <div class="item-meta"><span class="rarity-tag">Perk</span> Run ability</div>
+        </div>
+      </div>
+      <div class="item-stats"><div>${esc(perk.desc)}</div></div>
+      ${note ? `<div class="item-note">${esc(note)}</div>` : ""}
+      <div class="item-blurb">Lasts for the rest of this run.</div>
+    </div>
+  </button>`;
 }
 
 // ===========================================================================
@@ -409,10 +471,15 @@ function characterSheetHtml(o: {
   roguelike?: boolean;
   relics?: Item[];
   flasks?: { consumables: Record<ConsumableId, number> };
+  perks?: string[];
 }): string {
   const ch = getCharacter(o.carrier.characterId);
   const roguelike = !!o.roguelike;
   const relics = o.relics ?? [];
+  const perks = (o.perks ?? []).map((id) => getPerk(id)).filter((p): p is PerkDef => !!p);
+  const perksHtml = perks.length
+    ? `<h4>PERKS</h4><div class="perk-list">${perks.map((pk) => `<div class="perk-row"><span class="perk-tag">PERK</span><div><b>${esc(pk.name)}</b><p>${esc(pk.desc)}</p></div></div>`).join("")}</div>`
+    : "";
   const left = `
     <div class="sheet-left">
       <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)}${roguelike ? " · Roguelike" : ` · Level ${o.carrier.level}`}</div></div></div>
@@ -460,6 +527,7 @@ function characterSheetHtml(o: {
         ${weaponRow}
         <h4>ITEMS <span class="h3-sub">${relics.length}</span></h4>
         <div class="relic-list">${relicRows}</div>
+        ${perksHtml}
         ${o.flasks ? `<h4>FLASKS</h4>${consumablesRowHtml(o.flasks, { use: true, fidPrefix: "ov" })}` : ""}
       </div>`;
   } else {
@@ -479,6 +547,7 @@ function characterSheetHtml(o: {
             })
             .join("")}
         </div>
+        ${perksHtml}
       </div>`;
   }
   return `<div class="sheet-grid ${roguelike ? "roguelike" : ""}">${left}${right}</div>`;
@@ -516,7 +585,7 @@ export function hubScreenHtml(d: HubData): string {
           <div class="act-grid">${actCards}</div>
           <div class="torment-row">
             <span class="tag">TORMENT ${c.torment}</span>
-            <span>${c.torment === 0 ? "No Torment yet. Clear all three circles to raise it — each level makes Hell meaner and your bragging rights louder." : `Enemies have +${Math.round(c.torment * 16)}% HP and deal +${Math.round(c.torment * 12)}% damage. Clear the campaign again to raise Torment further.`}</span>
+            <span>${c.torment === 0 ? "No Torment yet. Clear all three circles to raise it — each level adds new rules, not just bigger numbers." : `Enemies: +${Math.round(c.torment * 16)}% HP, +${Math.round(c.torment * 12)}% damage, +${Math.min(20, c.torment * 5)}% bullet speed, faster packs.${c.torment >= 2 ? " More elites join packs." : ""}${c.torment >= 4 ? " Every survival room rolls a modifier." : ""} Clear the campaign again to raise Torment further.`}</span>
           </div>
           <button class="btn btn-primary btn-lg btn-block" data-action="hub-descend" data-fid="hub-descend">DESCEND INTO ${esc(getAct(d.startAct).name)}</button>
           <p class="side-note">Death is not the end: you keep your gear, Ash (minus 20%), levels and stash. Only your run progress is lost.</p>
@@ -616,7 +685,6 @@ function hubStats(c: Campaign): BuildStats {
   return computeStatsFor(c);
 }
 
-import { computeStats } from "../game/stats";
 function computeStatsFor(c: Campaign): BuildStats {
   return computeStats({ characterId: c.characterId, traits: c.traits, baseAttrs: c.baseAttrs, level: c.level, equipment: c.equipment });
 }
@@ -756,8 +824,9 @@ export function rewardScreenHtml(o: { run: RunState; offer: RewardOffer; stats: 
       ${offer.consumable ? `<span class="res-inline">Bonus: ${esc(CONSUMABLE_DEFS[offer.consumable].name)}</span>` : ""}
       ${roguelike ? `<span class="res-inline">Items: ${run.relics.length + 1}</span>` : `<span class="res-inline ${full ? "warn" : ""}">Bag ${run.inventory.items.length}/30${full ? " — full, picks are auto-sold" : ""}</span>`}
     </div>
-    <div class="reward-cards">
-      ${offer.items.map((it, i) => itemCardHtml(it, { clickable: { action: "pick-reward", arg: it.uid, fid: `reward-${i}` }, note: noteFor(it) })).join("")}
+    <div class="reward-cards ${offer.perk ? "with-perk" : ""}">
+      ${offer.items.map((it, i) => itemCardHtml(it, { clickable: { action: "pick-reward", arg: it.uid, fid: `reward-${i}` }, note: noteFor(it), extraHtml: itemDeltaHtml(run, it, o.stats) })).join("")}
+      ${offer.perk ? perkCardHtml(offer.perk, "pick-perk", "reward-perk", "One pick only — take the perk or one of the items.") : ""}
     </div>
     <div class="reward-foot">
       <button class="btn btn-ghost" data-action="skip-reward" data-fid="skip-reward">SKIP — TAKE +${skipRewardAsh(run)} EXTRA ASH</button>
@@ -801,6 +870,7 @@ export function shopScreenHtml(o: { run: RunState; shop: ShopOffer; sold: Set<nu
                 dim: sold,
                 badge: sold ? "SOLD" : undefined,
                 note,
+                extraHtml: itemDeltaHtml(run, it, o.stats),
                 actions: [{ action: "shop-buy", label: sold ? "SOLD" : `BUY ◈ ${price}`, arg: String(i), fid: `shop-buy-${i}`, disabled: sold || run.ash < price }],
               });
             })
@@ -882,6 +952,46 @@ export function restScreenHtml(o: { run: RunState; choice: "heal" | "temper" | n
 }
 
 // ===========================================================================
+// Altar (event node)
+// ===========================================================================
+
+export function eventScreenHtml(o: { run: RunState; perk: PerkDef; ash: number; stats: BuildStats }): string {
+  const run = o.run;
+  const hpCost = Math.max(1, Math.round(run.hp * 0.25));
+  const hpPct = Math.max(0, Math.min(100, (run.hp / Math.max(1, o.stats.maxHp)) * 100));
+  return `
+  <div class="screen rest-screen event-screen">
+    <header class="screen-head center">
+      <div>
+        <div class="kicker">ACT ${ROMAN[run.act - 1]} · DEPTH ${run.depth} · THE ALTAR</div>
+        <h2>A BLOOD BARGAIN</h2>
+        <p class="map-tagline">Something under the stone offers a gift. It always costs something.</p>
+      </div>
+    </header>
+    <div class="rest-current panel">
+      <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
+      <div class="rest-weapon">The stone wants blood, not Ash. One way or the other, this room leaves a mark.</div>
+    </div>
+    <div class="rest-choices">
+      <button class="rest-card event-card" data-action="event-perk" data-fid="event-perk">
+        <div class="rest-icon">${iconHtml(o.perk.icon, "icon rest-icon-img")}</div>
+        <div class="event-card-tag">TAKE THE PERK</div>
+        <div class="rest-name">${esc(o.perk.name)}</div>
+        <div class="rest-desc">${esc(o.perk.desc)}</div>
+        <div class="event-cost">Cost: ${hpCost} HP (25% of current HP)</div>
+      </button>
+      <button class="rest-card event-card" data-action="event-leave" data-fid="event-leave">
+        <div class="rest-icon">${iconHtml("coin", "icon rest-icon-img")}</div>
+        <div class="event-card-tag">WALK AWAY</div>
+        <div class="rest-name">TAKE THE ASH</div>
+        <div class="rest-desc">Gain <b>${o.ash} Ash</b> and leave the stone hungry. No strings attached. Probably.</div>
+      </button>
+    </div>
+    <div class="rest-hint">Pick one. You cannot have both.</div>
+  </div>`;
+}
+
+// ===========================================================================
 // Death & victory
 // ===========================================================================
 
@@ -889,6 +999,30 @@ function fmtTime(s: number): string {
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
   return `${m}:${sec.toString().padStart(2, "0")}`;
+}
+
+function buildSnapshotHtml(run: RunState): string {
+  const w = run.equipment.weapon;
+  const dps = Math.round(run.stats.damageDealt / Math.max(1, run.stats.time));
+  const perks = run.perks
+    .map((id) => getPerk(id))
+    .filter((p): p is PerkDef => !!p)
+    .map((p) => `<span class="perk-chip" title="${esc(p.desc)}">${esc(p.name)}</span>`)
+    .join("");
+  const gear = run.mode === "roguelike" ? `${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}` : `${run.inventory.items.length} in bag`;
+  return `<div class="end-build">
+    <div class="end-build-row"><span class="tag">BUILD</span><b class="end-build-weapon">${esc(w?.name ?? "No weapon")}</b><span class="end-build-meta">${gear} · DPS ${dps}</span></div>
+    ${perks ? `<div class="end-build-perks">${perks}</div>` : ""}
+  </div>`;
+}
+
+function nextGoalText(run: RunState): string {
+  if (run.act < 3) {
+    return run.mode === "roguelike"
+      ? `Next goal: reach Act ${ROMAN[run.act]} — ${esc(getAct(run.act + 1).name)}.`
+      : `Next goal: clear ${esc(getAct(run.act).name)} and open Act ${ROMAN[run.act]}.`;
+  }
+  return run.mode === "roguelike" ? "Next goal: topple the Warden of the Throne of Cubes." : `Next goal: kill ${esc(getAct(3).boss.name)} and raise Torment.`;
 }
 
 function runSummaryHtml(run: RunState): string {
@@ -903,7 +1037,7 @@ function runSummaryHtml(run: RunState): string {
     <div><span>Time</span><b>${fmtTime(run.stats.time)}</b></div>
     <div><span>Ash earned</span><b>${run.stats.ashEarned}</b></div>
     <div><span>Run progress</span><b>${depthTotal}/24 rooms</b></div>
-  </div>`;
+  </div>${buildSnapshotHtml(run)}`;
 }
 
 export function deathScreenHtml(o: { run: RunState; ashLost: number }): string {
@@ -916,6 +1050,7 @@ export function deathScreenHtml(o: { run: RunState; ashLost: number }): string {
       <p class="end-flavor">${esc(deathFlavor(run))}</p>
       ${runSummaryHtml(run)}
       ${run.mode === "campaign" ? `<p class="end-note">Your gear, levels and ${Math.floor(run.ash)} Ash survive. The pit takes a 20% cut of your Ash (${o.ashLost}) for the cleanup.</p>` : `<p class="end-note">Roguelike run over. Nothing carries over — only the knowledge of what killed you.</p>`}
+      <p class="end-goal">${nextGoalText(run)}</p>
       <div class="end-actions">
         ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="death-hub" data-fid="death-hub">RETURN TO THE BLOCK</button>` : `<button class="btn btn-primary btn-lg" data-action="death-retry" data-fid="death-retry">TRY AGAIN</button>`}
         <button class="btn btn-secondary btn-lg" data-action="death-title" data-fid="death-title">← TITLE SCREEN</button>
@@ -1114,6 +1249,7 @@ export function overlayHtml(d: OverlayData): string {
       roguelike,
       relics: run.relics,
       flasks: run.inventory,
+      perks: run.perks,
     });
   } else if (activeTab === "inventory") {
     body = `

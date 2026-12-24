@@ -684,10 +684,21 @@ export function generateItem(rng: Rng, ilvl: number, opts: GenerateOpts = {}): I
   return makeItem(rng, baseId, ilvl, rarity);
 }
 
-/** Three reward choices with distinct slots (weapon = the Heel's own signature weapon, armor, trinket). */
-export function generateRewardChoices(rng: Rng, ilvl: number, opts: { rarityBoost?: number; count?: number; weaponId?: string } = {}): Item[] {
+/**
+ * Reward choices. Usually one weapon (the Heel's own signature), one armor and one trinket; sometimes
+ * two of the same slot are offered so the pick is about build direction instead of just slot.
+ */
+export function generateRewardChoices(
+  rng: Rng,
+  ilvl: number,
+  opts: { rarityBoost?: number; count?: number; weaponId?: string; duplicateChance?: number } = {},
+): Item[] {
   const count = opts.count ?? 3;
   const slots: Slot[] = rng.shuffle<Slot>(["weapon", "armor", "trinket"]);
+  if (count >= 3 && rng.chance(opts.duplicateChance ?? 0.32)) {
+    const dup = rng.int(0, slots.length - 2);
+    slots[slots.length - 1] = slots[dup];
+  }
   const out: Item[] = [];
   for (let i = 0; i < count; i++) {
     const slot = i < slots.length ? slots[i] : undefined;

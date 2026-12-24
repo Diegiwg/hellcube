@@ -18,6 +18,7 @@ import {
   RoomModifierId,
   getAct,
   pickEliteChampion,
+  pickSurgePack,
   pickSurvivalPack,
   scaleFor,
   survivalDuration,
@@ -365,6 +366,16 @@ export class Arena {
   private hazardTimer = 1.4;
   private bossRef: Enemy | null = null;
   private frameTime = 0;
+  // Run perks and survival objective state.
+  private perkSet = new Set<string>();
+  private frenzyT = 0;
+  private killCounter = 0;
+  private hexBurstDepth = 0;
+  purge = 0;
+  purgeGoal = 0;
+  private surgeTimer = 0;
+  private tutorial = false;
+  private hintStage = 0;
 
   constructor(run: RunState, hooks: ArenaHooks) {
     this.run = run;
@@ -383,6 +394,7 @@ export class Arena {
     this.survival = !this.bossEncounter;
     this.surviveDuration = this.survival ? survivalDuration(this.act.id, this.depth, this.nodeType) : 0;
     this.timeLeft = this.surviveDuration;
+    this.perkSet = new Set(run.perks);
     this.stats = computeStats({
       characterId: run.characterId,
       traits: run.traits,
@@ -426,6 +438,10 @@ export class Arena {
     this.setIntroBanner();
   }
 
+  private hasPerk(id: string): boolean {
+    return this.perkSet.has(id);
+  }
+
   private hasMod(id: RoomModifierId): boolean {
     return this.modifiers.includes(id);
   }
@@ -436,7 +452,11 @@ export class Arena {
       this.banner = { text: bd.name, sub: bd.title, color: this.act.accentHex, t: 2.4, maxT: 2.4 };
     } else {
       const mod = this.modifiers[0] ? ROOM_MODIFIERS[this.modifiers[0]] : null;
-      const sub = mod ? `${mod.name} — ${mod.desc}` : `Hold out for ${formatClock(this.surviveDuration)}${this.nodeType === "elite" ? " · Champion ahead" : ""}`;
+      const sub = mod
+        ? `${mod.name} — ${mod.desc}`
+        : this.act.id === 1 && this.depth === 1 && this.run.stats.rooms === 0
+          ? `Hold out until 0:00 — keep moving, kills charge the purge bar`
+          : `Hold out for ${formatClock(this.surviveDuration)}${this.nodeType === "elite" ? " · Champion ahead" : ""}`;
       this.banner = { text: "SURVIVE", sub, color: mod ? mod.color : "#e8dfd0", t: 2.1, maxT: 2.1 };
     }
   }
@@ -653,6 +673,7 @@ export class Arena {
       if (p.dashT <= 0) {
         p.vx = p.dashDx * s.moveSpeed * 0.6;
         p.vz = p.dashDz * s.moveSpeed * 0.6;
+        if (this.hasPerk("dash_shock")) this.dashShockwave();
       }
     } else {
       const tvx = input.moveX * s.moveSpeed;
@@ -694,7 +715,7 @@ export class Arena {
     p.z = clamp(p.z, -ARENA_Z, ARENA_Z);
 
     // Timers
-    if (p.dashCd > 0) p.dashCd -= dt;
+    if (p.dashCd > 0) p.dashCd -= dt * (this.hasPerk("low_hp_dash") && p.hp <= p.maxHp * 0.3 ? 1.6 : 1);
     if (p.iframes > 0) p.iframes -= dt;
     if (p.dashBuffT > 0) p.dashBuffT -= dt;
     if (p.hurtFlash > 0) p.hurtFlash = Math.max(0, p.hurtFlash - dt * 4);
@@ -704,7 +725,7 @@ export class Arena {
     p.fireCd -= dt;
     if (p.firing && p.fireCd <= 0) {
       this.shoot();
-      const rate = Math.max(0.2, this.weaponSpec().rate * s.fireRateMult);
+      const rate = Math.max(0.2, this.weaponSpec().rate * s.fireRateMult * (this.frenzyT > 0 ? 1.2 : 1));
       p.fireCd = 1 / rate;
     }
     if (p.fireCd < -0.2) p.fireCd = 0;
@@ -718,7 +739,7 @@ export class Arena {
     const s = this.stats;
     const w = this.weaponSpec();
     const special = w.special;
-    const n = Math.max(1, w.count + s.extraProjectiles);
+    const n = Math.max(1, w.count + s.extraProjectiles + (this.frenzyT > 0 ? 1 : 0));
     const fan = w.count > 1 ? w.spread : Math.max(w.spread, 0.135 * (n - 1));
     const baseYaw = p.aimYaw;
     // Keep the muzzle out of walls when hugging an obstacle: pull the spawn point back toward the player.
@@ -834,6 +855,63 @@ export class Arena {
         hex: 0,
       });
     }
+  }
+
+  /** Perk: Shrapnel Crits — fires two extra shards from a critical hit toward nearby enemies. */
+  private fireCritShards(x: number, z: number): void {
+    const dmg = this.weaponSpec().damage * this.stats.damageMult * 0.45;
+    for (let i = 0; i < 2; i++) {
+      if (this.shots.length >= MAX_SHOTS) return;
+      const target = this.nearestEnemy(x, z, 9, false);
+      const yaw = target ? yawOf(target.x - x, target.z - z) + (i === 0 ? -0.12 : 0.12) : yawOf(this.player.aimX, this.player.aimZ) + (i === 0 ? -0.5 : 0.5);
+      const shot = this.shotPool.pop() ?? {
+        x: 0, z: 0, vx: 0, vz: 0, r: 0, dmg: 0, pierce: 0, crit: false, life: 0, age: 0, homing: 0, knockback: 0, size: 0, color: rgb(0xffe27a),
+        heavy: false, execute: false, hex: false, stun: false, bonusAsh: false, hitIds: [], dead: false, trailT: 0,
+      };
+      shot.x = x;
+      shot.z = z;
+      shot.vx = Math.sin(yaw) * 24;
+      shot.vz = Math.cos(yaw) * 24;
+      shot.r = 0.1;
+      shot.dmg = dmg;
+      shot.pierce = 0;
+      shot.crit = false;
+      shot.life = 0.7;
+      shot.age = 0;
+      shot.homing = 0;
+      shot.knockback = 0.2;
+      shot.size = 0.12;
+      shot.color = rgb(0xffe27a);
+      shot.heavy = false;
+      shot.execute = false;
+      shot.hex = false;
+      shot.stun = false;
+      shot.bonusAsh = false;
+      shot.hitIds.length = 0;
+      shot.dead = false;
+      shot.trailT = 0;
+      this.shots.push(shot);
+    }
+  }
+
+  /** Perk: Impact Dash — shockwave when a dash ends. */
+  private dashShockwave(): void {
+    const p = this.player;
+    const dmg = 16 * this.stats.damageMult;
+    for (const e of this.enemies) {
+      if (e.dead || e.state === "spawning" || e.state === "dying") continue;
+      const d2 = dist2(p.x, p.z, e.x, e.z);
+      if (d2 > 2.6 * 2.6) continue;
+      const d = Math.sqrt(d2) || 1;
+      this.dealDamage(e, dmg, false, 2.2, (e.x - p.x) / d, (e.z - p.z) / d, true, null);
+      if (!e.isBoss && !e.dead) e.stunT = Math.max(e.stunT, 0.25);
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU;
+      this.addParticle({ x: p.x + Math.sin(a) * 0.5, y: 0.25, z: p.z + Math.cos(a) * 0.5, vx: Math.sin(a) * 6, vy: 0.6, vz: Math.cos(a) * 6, size: 0.1, life: 0.28, color: rgb(0xffe27a), glow: 1, gravity: 0, drag: 3, kind: "spark", settle: false, hex: 0 });
+    }
+    this.shake = Math.max(this.shake, 0.22);
+    this.hooks.sfx("explosion", { vol: 0.28, pitch: 1.5 });
   }
 
   private nearestEnemy(x: number, z: number, maxDist: number, requireLos = true): Enemy | null {
@@ -1038,6 +1116,12 @@ export class Arena {
   private startSurvival(): void {
     this.phase = "fighting";
     this.packIndex = 0;
+    this.purge = 0;
+    this.purgeGoal = Math.round(12 + this.depth * 1.5 + (this.act.id - 1) * 6);
+    this.surgeTimer = 15;
+    // First room of the game: gentler opening + control hints before the full horde.
+    this.tutorial = this.act.id === 1 && this.depth === 1 && this.run.stats.rooms === 0 && this.nodeType !== "elite";
+    this.hintStage = 0;
     if (this.nodeType === "elite") {
       // A champion opens the fight, surrounded by a horde.
       const champ = pickEliteChampion(this.rng, this.act.id, this.depth);
@@ -1050,6 +1134,9 @@ export class Arena {
       }
       this.spawnPack();
       this.spawnTimer = 1.6;
+    } else if (this.tutorial) {
+      this.spawnPack();
+      this.spawnTimer = 2.4;
     } else {
       // Open with two packs so the horde is already on screen when the fight begins.
       this.spawnPack();
@@ -1058,13 +1145,39 @@ export class Arena {
     }
   }
 
+  /** Purge objective: kills fill the purge meter; when full it burns seconds off the clock. */
+  private triggerPurge(): void {
+    const cut = Math.round(4 + this.depth * 0.5 + (this.act.id - 1) * 1.5);
+    this.timeLeft = Math.max(0, this.timeLeft - cut);
+    const p = this.player;
+    this.pushText(p.x, 2.8, p.z, `PURGED! -${cut}s`, "#ffd24a", "lg");
+    this.flash = Math.max(this.flash, 0.3);
+    this.flashColor = [1, 0.85, 0.45];
+    this.shake = Math.max(this.shake, 0.3);
+    this.hooks.sfx("levelup", { vol: 0.55, pitch: 1.1 });
+  }
+
+  /** Coordinated ranged volley + elite leader so danger arrives in readable spikes. */
+  private triggerSurge(): void {
+    this.banner = { text: "SURGE!", sub: "Ranged pack closing in", color: "#ff8a3c", t: 1.4, maxT: 1.4 };
+    this.hooks.sfx("bossRoar", { vol: 0.26, pitch: 1.3 });
+    const defs = pickSurgePack(this.rng, this.act.id, this.depth, this.run.torment);
+    const cap = this.hordeCap() + 10;
+    defs.forEach((sp, i) => {
+      if (this.enemies.length >= cap) return;
+      const pos = this.findSpawnPos(4.8 + (i % 4) * 0.4);
+      const e = this.spawnEnemy(sp.kind, pos.x, pos.z, { elite: sp.elite, mod: sp.mod, delay: i * 0.04 });
+      if (sp.kind === "spitter" || sp.kind === "wisp") e.cd = 0.45 + this.rng.range(0, 0.15);
+    });
+  }
+
   private packIntensity(): number {
     return this.surviveDuration > 0 ? Math.min(1, Math.max(0, 1 - this.timeLeft / this.surviveDuration)) : 0;
   }
 
   private spawnPack(): void {
     const eliteRoom = this.nodeType === "elite";
-    const defs = pickSurvivalPack(this.rng, this.act.id, this.depth, this.packIntensity(), eliteRoom, this.hasMod("swarm"));
+    const defs = pickSurvivalPack(this.rng, this.act.id, this.depth, this.packIntensity(), eliteRoom, this.hasMod("swarm"), this.run.torment);
     defs.forEach((sp, i) => {
       const pos = this.findSpawnPos(4.6 + (i % 4) * 0.4);
       this.spawnEnemy(sp.kind, pos.x, pos.z, { elite: sp.elite, mod: sp.mod, delay: i * 0.05 });
@@ -1079,6 +1192,27 @@ export class Arena {
       this.finishSurvival();
       return;
     }
+    if (this.frenzyT > 0) this.frenzyT = Math.max(0, this.frenzyT - dt);
+    // Tutorial hints on the very first room.
+    if (this.tutorial) {
+      const elapsed = this.surviveDuration - this.timeLeft;
+      if (this.hintStage === 0 && elapsed > 1.2) {
+        this.hintStage = 1;
+        this.pushText(this.player.x, 2.7, this.player.z, "SPACE / A — DASH THROUGH DANGER", "#ffe9a8", "md");
+      } else if (this.hintStage === 1 && elapsed > 9) {
+        this.hintStage = 2;
+        this.pushText(this.player.x, 2.7, this.player.z, "Q / B — BLOOD FLASK", "#ff9aa8", "md");
+      } else if (this.hintStage === 2 && elapsed > 20) {
+        this.hintStage = 3;
+        this.pushText(this.player.x, 2.7, this.player.z, "KILLS CHARGE THE PURGE BAR", "#ffd24a", "md");
+      }
+    }
+    // Surges: periodic coordinated volleys.
+    this.surgeTimer -= dt;
+    if (this.surgeTimer <= 0) {
+      this.surgeTimer = Math.max(10, 16 - (this.act.id - 1) * 1.5);
+      this.triggerSurge();
+    }
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
     const cap = this.hordeCap();
@@ -1086,7 +1220,7 @@ export class Arena {
     const maxPacks = this.enemies.length < cap * 0.5 ? 3 : 1;
     for (let n = 0; n < maxPacks && this.enemies.length < cap; n++) this.spawnPack();
     const intensity = this.packIntensity();
-    this.spawnTimer += survivalSpawnInterval(intensity, this.nodeType === "elite") * this.rng.range(0.9, 1.1);
+    this.spawnTimer += survivalSpawnInterval(intensity, this.nodeType === "elite", this.run.torment) * this.rng.range(0.9, 1.1);
   }
 
   /** Timer reached zero: the remaining pack is purged in a shower of gore and the gate opens. */
@@ -1787,6 +1921,14 @@ export class Arena {
       return;
     }
 
+    // Pattern cast tell: brief wind-up before the bullets start flying.
+    if (e.state === "cast") {
+      e.stateT -= dt;
+      if (e.stateT > 0) return;
+      e.state = "idle";
+      e.stateT = 0;
+    }
+
     if (e.state === "windup") {
       e.stateT -= dt;
       if (e.stateT > 0.22) {
@@ -1897,6 +2039,8 @@ export class Arena {
       this.hooks.sfx("dash", { pitch: 0.4, vol: 0.8 });
     } else {
       e.state = "cast";
+      e.stateT = 0.55;
+      this.hooks.sfx("shoot", { pitch: 0.45, vol: 0.35 });
     }
   }
 
@@ -1992,6 +2136,70 @@ export class Arena {
         if (e.patternStep >= waves && pt >= e.patternNext + 0.24) this.endBossPattern(e, 0.9);
         break;
       }
+      case "cleave": {
+        // The Butcher: three tight volleys of fast blade-lines sweeping across the arena.
+        const volleys = 3;
+        const interval = 0.2 / fireMul;
+        if (pt >= e.patternNext && e.patternStep < volleys) {
+          const side = (e.patternStep - 1) * 0.22;
+          const count = 6 + phase;
+          this.fireFan(e.x, e.z, aim + side, count, 0.3, 8.4 + 0.4 * phase, e.bulletDmg, e.bulletColor, 0.24);
+          e.patternStep++;
+          e.patternNext += interval;
+          this.hooks.sfx("shootHeavy", { pitch: 0.8, vol: 0.45 });
+          this.shake = Math.max(this.shake, 0.12);
+        }
+        if (e.patternStep >= volleys && pt >= e.patternNext + 0.3) this.endBossPattern(e, 0.85);
+        break;
+      }
+      case "devour": {
+        // The Glutton: swallows nearby bullets and spits them back as a heavy ring + fan.
+        const pulses = 2;
+        const interval = 0.55 / fireMul;
+        if (pt >= e.patternNext && e.patternStep < pulses) {
+          if (e.patternStep === 0) {
+            let eaten = 0;
+            for (const b of this.bullets) {
+              if (b.dead) continue;
+              if (dist2(b.x, b.z, e.x, e.z) < 9 * 9) {
+                b.dead = true;
+                eaten++;
+                this.addParticle({ x: b.x, y: 0.6, z: b.z, vx: (e.x - b.x) * 2.2, vy: 0.8, vz: (e.z - b.z) * 2.2, size: b.size * 0.6, life: 0.35, color: b.color, glow: 0.9, gravity: 0, drag: 1, kind: "spark", settle: false, hex: 0 });
+              }
+            }
+            this.pushText(e.x, 3.8, e.z, "DEVOUR!", "#a6ff3a", "md");
+            this.flash = Math.max(this.flash, 0.18);
+            this.flashColor = [0.4, 0.9, 0.25];
+            this.fireRing(e.x, e.z, 20 + phase * 3, 5.6 + 0.25 * phase, e.bulletDmg, this.rng.range(0, TAU), e.bulletColor, 0.3);
+            if (eaten > 0) this.fireFan(e.x, e.z, aim, 5 + phase, 0.7, 7.6, e.bulletDmg, e.bulletColor, 0.26);
+          } else {
+            this.fireFan(e.x, e.z, aim, 6 + phase, 0.8, 7.8, e.bulletDmg, e.bulletColor, 0.26);
+            this.fireRing(e.x, e.z, 14 + phase * 2, 5.0, e.bulletDmg, this.rng.range(0, TAU), e.bulletColor, 0.28);
+          }
+          e.patternStep++;
+          e.patternNext += interval;
+          this.hooks.sfx("shootHeavy", { pitch: 0.5, vol: 0.5 });
+        }
+        if (e.patternStep >= pulses && pt >= e.patternNext + 0.3) this.endBossPattern(e, 1.0);
+        break;
+      }
+      case "mirror": {
+        // The Crowned: two counter-rotating spirals, one in boss colour and one in act accent.
+        const duration = 2.4 + 0.25 * phase;
+        const interval = 0.08 / fireMul;
+        const arms = 1 + phase;
+        while (pt >= e.patternNext && e.patternNext < duration) {
+          const t = e.patternNext;
+          for (let a = 0; a < arms; a++) {
+            const base = (a * TAU) / arms;
+            this.fireBullet(e.x, e.z, base + t * 3.2, 4.4 + 0.22 * phase, e.bulletDmg, e.bulletColor, 0.28);
+            this.fireBullet(e.x, e.z, -base - t * 3.2 + 0.4, 4.4 + 0.22 * phase, e.bulletDmg, this.act.accent, 0.28);
+          }
+          e.patternNext += interval;
+        }
+        if (pt > duration + 0.3) this.endBossPattern(e, 1.0);
+        break;
+      }
       default:
         this.endBossPattern(e, 0.8);
         break;
@@ -2004,6 +2212,7 @@ export class Arena {
 
   fireBullet(x: number, z: number, yaw: number, speed: number, dmg: number, color: RGB, size = 0.3, kind: EBullet["kind"] = "orb"): void {
     if (this.bullets.length >= MAX_BULLETS) return;
+    speed *= 1 + 0.05 * Math.min(4, Math.max(0, this.run.torment));
     const b = this.bulletPool.pop() ?? { x: 0, z: 0, vx: 0, vz: 0, r: 0, dmg: 0, life: 10, age: 0, size, color, spin: 0, dead: false, kind };
     b.x = x;
     b.z = z;
@@ -2229,6 +2438,7 @@ export class Arena {
     this.pushText(e.x + this.rng.signed() * 0.25, e.r * 1.8 + 0.8, e.z, `${Math.max(1, Math.round(dmg))}${crit ? "!" : ""}`, crit ? "#ffe27a" : "#ffffff", crit ? "md" : "sm");
     this.hooks.sfx(crit ? "crit" : "hit", { pitch: e.isBoss ? 0.65 : this.rng.range(0.9, 1.15), vol: crit ? 0.9 : 0.6 });
     if (crit) this.hooks.rumble(0.3, 0.25, 60);
+    if (crit && fromPlayer && shot && this.hasPerk("crit_shard")) this.fireCritShards(e.x, e.z);
 
     if (e.hp <= 0) this.killEnemy(e, nx, nz, !!shot?.bonusAsh);
   }
@@ -2307,6 +2517,35 @@ export class Arena {
     if (this.stats.healOnKill > 0 && p.alive) {
       p.hp = Math.min(p.maxHp, p.hp + this.stats.healOnKill);
     }
+    this.killCounter++;
+    if (this.hasPerk("kill_frenzy") && this.killCounter % 10 === 0) {
+      this.frenzyT = 4;
+      this.pushText(p.x, 2.6, p.z, "BLOOD RUSH!", "#ffd24a", "md");
+      this.hooks.sfx("levelup", { vol: 0.4, pitch: 1.25 });
+    }
+    if (this.hasPerk("hex_burst") && e.hexT > 0 && this.hexBurstDepth < 3) {
+      this.hexBurstDepth++;
+      const dmg = this.weaponSpec().damage * this.stats.damageMult * 0.5;
+      for (const other of this.enemies) {
+        if (other === e || other.dead || other.state === "spawning" || other.state === "dying") continue;
+        const d2 = dist2(e.x, e.z, other.x, other.z);
+        if (d2 > 2.4 * 2.4) continue;
+        const d = Math.sqrt(d2) || 1;
+        this.dealDamage(other, dmg, false, 1.2, (other.x - e.x) / d, (other.z - e.z) / d, true, null);
+      }
+      this.explosionBurst(e.x, 0.8, e.z, 14, rgb(0xc77bff), 1.0);
+      this.addDecal(e.x, e.z, 0.6, 0x4a1a6a);
+      this.hooks.sfx("explosion", { vol: 0.3, pitch: 1.4 });
+      this.hexBurstDepth--;
+    }
+    // Survival objective: kills charge the purge meter.
+    if (this.survival && this.phase === "fighting") {
+      this.purge++;
+      if (this.purge >= this.purgeGoal) {
+        this.purge = 0;
+        this.triggerPurge();
+      }
+    }
     this.addXp(e.xp);
   }
 
@@ -2364,12 +2603,12 @@ export class Arena {
       if (d < 0.55 && p.alive) {
         pk.dead = true;
         if (pk.kind === "ash") {
-          const gained = Math.max(1, Math.round(pk.value * this.stats.ashMult));
+          const gained = Math.max(1, Math.round(pk.value * this.stats.ashMult * (this.hasPerk("rich_soil") ? 1.25 : 1)));
           this.run.ash += gained;
           this.run.stats.ashEarned += gained;
           this.hooks.sfx("coin", { pitch: 0.95 + Math.min(0.5, (pk.age % 1) * 0.4), vol: 0.5 });
         } else {
-          const heal = Math.min(pk.value, p.maxHp - p.hp);
+          const heal = Math.min(Math.round(pk.value * (this.hasPerk("rich_soil") ? 1.5 : 1)), p.maxHp - p.hp);
           if (heal > 0) {
             p.hp = Math.min(p.maxHp, p.hp + heal);
             this.pushText(p.x, 2.0, p.z, `+${Math.round(heal)}`, "#74e08a", "sm");
@@ -2844,6 +3083,9 @@ export class Arena {
         continue;
       }
       models.drawEnemy(r, e, this.act, t);
+      if (e.isBoss && e.state === "cast") {
+        models.drawCastTelegraph(r, e.x, e.z, e.pattern, e.stateT, 0.55, t, e.r);
+      }
       if (e.state === "windup") {
         models.drawChargeTelegraph(r, e.x, e.z, e.chargeDx, e.chargeDz, e.isBoss ? 7.5 : 4.8, e.stateT, e.isBoss ? 0.9 : 0.8, t, e.r);
       }
@@ -2884,6 +3126,11 @@ export class Arena {
   devSkipWave(): void {
     if (!this.survival) return;
     this.timeLeft = Math.min(this.timeLeft, 0.02);
+  }
+
+  /** Re-reads run perks (used after the dev console grants a perk mid-run). */
+  refreshPerks(): void {
+    this.perkSet = new Set(this.run.perks);
   }
 
   /** Dev helper: set the remaining survival time in seconds. */
@@ -2951,9 +3198,16 @@ export class Arena {
   }
 
   /** Survival timer info for the HUD (null in boss rooms). */
-  get survivalInfo(): { timeLeft: number; duration: number; intensity: number; urgent: boolean } | null {
+  get survivalInfo(): { timeLeft: number; duration: number; intensity: number; urgent: boolean; purge: number; purgeGoal: number } | null {
     if (!this.survival) return null;
-    return { timeLeft: Math.max(0, this.timeLeft), duration: this.surviveDuration, intensity: this.packIntensity(), urgent: this.timeLeft <= 10 };
+    return {
+      timeLeft: Math.max(0, this.timeLeft),
+      duration: this.surviveDuration,
+      intensity: this.packIntensity(),
+      urgent: this.timeLeft <= 10,
+      purge: this.purge,
+      purgeGoal: Math.max(1, this.purgeGoal),
+    };
   }
 
   get boss(): Enemy | null {

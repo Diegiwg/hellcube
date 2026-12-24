@@ -4,7 +4,7 @@ import { NodeType } from "../types";
 
 export type EnemyKind = "grunt" | "spitter" | "brute" | "wisp" | "boss";
 export type EliteMod = "frenzied" | "armored" | "volatile" | "giant";
-export type BossPattern = "ring" | "fan" | "spiral" | "gaps" | "charge" | "summon";
+export type BossPattern = "ring" | "fan" | "spiral" | "gaps" | "charge" | "summon" | "cleave" | "devour" | "mirror";
 export type RoomModifierId = "frenzy" | "ember_rain" | "swarm" | "glass" | "tax";
 
 export interface EnemyBase {
@@ -111,7 +111,7 @@ export const ACTS: ActDef[] = [
       bulletDmg: 9,
       speed: 1.55,
       radius: 1.2,
-      rotation: ["ring", "fan", "charge", "fan"],
+      rotation: ["ring", "fan", "charge", "cleave", "fan"],
       addsPhase2: ["grunt", "grunt"],
       addsPhase3: ["grunt", "grunt", "spitter"],
       palette: { body: 0x7a1f1f, armor: 0x342828, accent: 0xc9b79a, glow: 0xff6a2a, bone: 0xd9cdb4 },
@@ -150,7 +150,7 @@ export const ACTS: ActDef[] = [
       bulletDmg: 11,
       speed: 1.45,
       radius: 1.25,
-      rotation: ["spiral", "gaps", "fan", "summon", "spiral"],
+      rotation: ["spiral", "gaps", "devour", "fan", "summon"],
       addsPhase2: ["spitter", "spitter"],
       addsPhase3: ["wisp", "wisp"],
       palette: { body: 0x3f6a2a, armor: 0x40341c, accent: 0xc9b34a, glow: 0xa6ff3a, bone: 0xd6cfa8 },
@@ -189,7 +189,7 @@ export const ACTS: ActDef[] = [
       bulletDmg: 13,
       speed: 1.6,
       radius: 1.3,
-      rotation: ["spiral", "gaps", "fan", "charge", "gaps"],
+      rotation: ["spiral", "gaps", "mirror", "charge", "fan"],
       addsPhase2: ["wisp", "wisp"],
       addsPhase3: ["grunt", "grunt", "wisp"],
       palette: { body: 0x2e2348, armor: 0x1c1828, accent: 0xf2c84a, glow: 0xff3ad0, bone: 0xe8dfc8 },
@@ -236,12 +236,13 @@ export const ROOM_MODIFIERS: Record<RoomModifierId, RoomModifierDef> = {
 
 export const ROOM_MODIFIER_LIST: RoomModifierId[] = ["frenzy", "ember_rain", "swarm", "glass", "tax"];
 
-export function rollRoomModifier(rng: Rng, depth: number, nodeType: NodeType): RoomModifierId | null {
+export function rollRoomModifier(rng: Rng, depth: number, nodeType: NodeType, torment = 0): RoomModifierId | null {
   if (nodeType !== "battle" && nodeType !== "elite") return null;
   if (depth <= 1) return null;
-  const chance = nodeType === "elite" ? 0.55 : 0.3 + Math.min(0.2, depth * 0.02);
-  if (!rng.chance(chance)) return null;
-  return rng.pick(ROOM_MODIFIER_LIST);
+  // Torment rules: higher Torment makes room modifiers more likely; Torment 4+ always rolls one.
+  const chance = (nodeType === "elite" ? 0.55 : 0.3 + Math.min(0.2, depth * 0.02)) + Math.min(0.35, torment * 0.07);
+  if (torment >= 4 || rng.chance(chance)) return rng.pick(ROOM_MODIFIER_LIST);
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ export interface WaveDef {
   spawns: SpawnDef[];
 }
 
-function unlockedKinds(act: number, depth: number): Exclude<EnemyKind, "boss">[] {
+export function unlockedKinds(act: number, depth: number): Exclude<EnemyKind, "boss">[] {
   const kinds: Exclude<EnemyKind, "boss">[] = ["grunt"];
   if (depth >= 2 || act >= 2) kinds.push("spitter");
   if (depth >= 3 || act >= 2) kinds.push("brute");
@@ -275,10 +276,12 @@ export function survivalDuration(act: number, depth: number, nodeType: NodeType)
 }
 
 /** Seconds between spawn packs at a given intensity (0 = start, 1 = last moment). */
-export function survivalSpawnInterval(intensity: number, eliteRoom: boolean): number {
+export function survivalSpawnInterval(intensity: number, eliteRoom: boolean, torment = 0): number {
   // Horde pacing: a fresh pack every ~1.35s at the start, down to ~0.55s at the end.
+  // Each Torment level tightens the cadence slightly.
   const base = 1.35 - 0.8 * Math.min(1, Math.max(0, intensity));
-  return base * (eliteRoom ? 1.12 : 1);
+  const tormentMul = 1 - Math.min(0.24, Math.max(0, torment) * 0.04);
+  return base * (eliteRoom ? 1.12 : 1) * tormentMul;
 }
 
 /**
@@ -292,9 +295,15 @@ export function pickSurvivalPack(
   intensity: number,
   eliteRoom: boolean,
   swarm: boolean,
+  torment = 0,
 ): SpawnDef[] {
   const kinds = unlockedKinds(act, depth);
-  let budget = (3.6 + depth * 0.8 + (act - 1) * 2.2) * (0.75 + 0.85 * intensity) * (swarm ? 1.35 : 1) * (eliteRoom ? 0.85 : 1);
+  let budget =
+    (3.6 + depth * 0.8 + (act - 1) * 2.2) *
+    (0.75 + 0.85 * intensity) *
+    (swarm ? 1.35 : 1) *
+    (eliteRoom ? 0.85 : 1) *
+    (1 + Math.min(0.3, Math.max(0, torment) * 0.03));
   const out: SpawnDef[] = [];
   let brutes = 0;
   let guard = 0;
@@ -305,9 +314,9 @@ export function pickSurvivalPack(
     if (affordable.length === 0) break;
     const weights: [Exclude<EnemyKind, "boss">, number][] = affordable.map((k) => {
       let w = 1;
-      if (k === "grunt") w = 5.4;
-      else if (k === "spitter") w = 2.2;
-      else if (k === "wisp") w = 2.0;
+      if (k === "grunt") w = 4.8;
+      else if (k === "spitter") w = 2.5;
+      else if (k === "wisp") w = 2.3;
       else if (k === "brute") w = brutes < maxBrutes ? 1.0 : 0;
       return [k, w];
     });
@@ -319,9 +328,9 @@ export function pickSurvivalPack(
     if (kind === "brute") brutes++;
   }
   if (out.length === 0) out.push({ kind: "grunt" });
-  // Occasional elite joins a pack later in the timer.
+  // Occasional elite joins a pack later in the timer (Torment adds extra elites).
   if (depth >= 4 && intensity > 0.45) {
-    const chance = (0.07 + 0.03 * act) * (intensity - 0.3) * 2;
+    const chance = (0.07 + 0.03 * act) * (intensity - 0.3) * 2 + Math.min(0.2, Math.max(0, torment) * 0.03);
     if (rng.chance(chance)) {
       const idx = rng.int(0, out.length - 1);
       if (out[idx].kind !== "brute") {
@@ -330,6 +339,26 @@ export function pickSurvivalPack(
       }
     }
   }
+  return out;
+}
+
+/**
+ * Surge pack: a coordinated ranged volley plus an elite leader. Fired every ~15s during survival
+ * rooms so danger comes in readable spikes instead of a flat wall of bodies.
+ */
+export function pickSurgePack(rng: Rng, act: number, depth: number, torment = 0): SpawnDef[] {
+  const kinds = unlockedKinds(act, depth);
+  const ranged = kinds.filter((k) => k === "spitter" || k === "wisp");
+  const out: SpawnDef[] = [];
+  const count = 5 + Math.min(7, depth) + (act - 1) * 2 + Math.min(4, Math.max(0, torment));
+  for (let i = 0; i < count; i++) out.push({ kind: ranged.length > 0 ? rng.pick(ranged) : "grunt" });
+  const lead = rng.weighted<Exclude<EnemyKind, "boss">>([
+    ["brute", 1.2],
+    ["spitter", 1.6],
+    ["wisp", kinds.includes("wisp") ? 1.4 : 0],
+    ["grunt", 1.8],
+  ]);
+  out.push({ kind: lead, elite: true, mod: rng.pick(ELITE_MOD_LIST) });
   return out;
 }
 

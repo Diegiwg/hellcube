@@ -20,7 +20,7 @@ function assignRowTypes(rng: Rng, row: number, count: number, act: number): Node
   if (row === 0) return Array.from({ length: count }, () => "battle" as NodeType);
   if (row === 1) {
     const types: NodeType[] = [];
-    for (let i = 0; i < count; i++) types.push(rng.chance(0.28) ? "treasure" : "battle");
+    for (let i = 0; i < count; i++) types.push(rng.chance(0.22) ? "treasure" : "battle");
     if (!types.includes("battle")) types[0] = "battle";
     // at most one treasure on the second row
     let seenTreasure = false;
@@ -37,22 +37,24 @@ function assignRowTypes(rng: Rng, row: number, count: number, act: number): Node
     ? [
         ["battle", 16],
         ["elite", 22 + act * 2],
-        ["shop", 26],
-        ["rest", 28],
+        ["shop", 24],
+        ["rest", 26],
         ["treasure", 10],
+        ["event", 12],
       ]
     : [
-        ["battle", 44],
+        ["battle", 42],
         ["elite", 17 + act * 2],
         ["shop", 11],
         ["rest", 11],
-        ["treasure", 17],
+        ["treasure", 15],
+        ["event", 11],
       ];
   const types: NodeType[] = [];
   const usedUnique = new Set<NodeType>();
   for (let i = 0; i < count; i++) {
     let pick = rng.weighted(weights);
-    if ((pick === "shop" || pick === "rest" || pick === "treasure") && usedUnique.has(pick)) pick = "battle";
+    if ((pick === "shop" || pick === "rest" || pick === "treasure" || pick === "event") && usedUnique.has(pick)) pick = "battle";
     types.push(pick);
     usedUnique.add(pick);
   }

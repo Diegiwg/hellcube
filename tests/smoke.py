@@ -226,6 +226,7 @@ def main():
             dev("tick 140")
             check("combat: survival room starts and spawns a pack", ev("__HC__.arena.enemies.length") > 0 and ev("__HC__.arena.phase") == "fighting" and ev("__HC__.arena.survival") is True)
             check("combat: survival HUD shows a countdown", "SURVIVE " in ev("__HC__.arena.roomLabel") and ev("__HC__.arena.survivalInfo.timeLeft") > 0)
+            check("onboarding: first room opens gently with purge bar visible", ev("__HC__.arena.tutorial") is True and ev("__HC__.arena.enemies.length") <= 5 and ev("__HC__.arena.purgeGoal") >= 12 and ev("!document.querySelector('.hud-purge').hidden"))
             dev("god on")
             dev("freeze off")
             time.sleep(0.9)
@@ -243,6 +244,18 @@ def main():
             check("combat: killing every enemy does not clear the room", wiped["phase"] == "fighting" and wiped["alive"] == 0 and wiped["timeLeft"] > 0, str(wiped))
             dev("tick 420")
             check("combat: enemies keep spawning after a wipe", ev("__HC__.arena.phase") == "fighting" and ev("__HC__.arena.enemies.length") > 0)
+            surge = page.evaluate("""() => {
+              const a = __HC__.arena; const before = a.enemies.length; a.surgeTimer = 0.05; __HC__.devExec('tick 6');
+              return { banner: a.banner?.text, before, after: a.enemies.length, elite: a.enemies.filter(e => e.elite).length };
+            }""")
+            check("survival: surges spawn a coordinated pack with an elite leader", surge["banner"] == "SURGE!" and surge["after"] > surge["before"] and surge["elite"] >= 1, str(surge))
+            purge = page.evaluate("""() => {
+              const a = __HC__.arena; a.enemies.length = 0; a.spawnTimer = 1e9; a.surgeTimer = 1e9; a.purge = 0;
+              const t0 = a.timeLeft;
+              for (let i = 0; i < a.purgeGoal; i++) { const g = a.spawnEnemy('grunt', 4, 0, {}); g.state = 'idle'; g.spawnT = 0; a.killEnemy(g, 0, 1); }
+              return { t0, t1: a.timeLeft, purge: a.purge, goal: a.purgeGoal, phase: a.phase };
+            }""")
+            check("survival: kills fill the purge meter and burn seconds off the timer", purge["phase"] == "fighting" and purge["purge"] == 0 and purge["t1"] < purge["t0"] - 2, str(purge))
             # Fast-forward the survival timer: the remaining pack is purged and the portal opens.
             ev("__HC__.arena.devSetTimer(0.05)")
             dev("tick 4")
@@ -351,6 +364,11 @@ def main():
             dev("room battle 1 3")
             dev("god on")
             dev("tick 100")
+            surge2 = page.evaluate("""() => {
+              const a = __HC__.arena; a.surgeTimer = 0.05; __HC__.devExec('tick 6');
+              return { banner: a.banner?.text, ranged: a.enemies.filter(e => e.kind === 'spitter' || e.kind === 'wisp').length, elite: a.enemies.filter(e => e.elite).length };
+            }""")
+            check("survival: surges at depth 3+ bring ranged enemies + an elite leader", surge2["banner"] == "SURGE!" and surge2["ranged"] >= 3 and surge2["elite"] >= 1, str(surge2))
             los = page.evaluate("""() => {
               const a = __HC__.arena; __HC__.devExec('freeze on');
               a.enemies.length = 0; a.spawnTimer = 1e9; a.timeLeft = 999;
@@ -484,7 +502,7 @@ def main():
               a.dealDamage(g2, 10, false, 0, 0, 0, true, s);
               out.sack = { stun: s.stun, stunT: g2.stunT };
               // The Gravedigger: Bone Picker scales with carried Ash and drops extra Ash.
-              a = setup('gravedigger'); a.run.ash = 0; a.shoot(); const dmgLow = a.shots[0].dmg; const bonusAsh = a.shots[0].bonusAsh;
+              a = setup('gravedigger'); a.stats.critChance = 0; a.run.ash = 0; a.shoot(); const dmgLow = a.shots[0].dmg; const bonusAsh = a.shots[0].bonusAsh;
               a.shots.length = 0; a.run.ash = 2000; a.shoot(); const dmgHigh = a.shots[0].dmg;
               out.gravedigger = { bonusAsh, ratio: +(dmgHigh / dmgLow).toFixed(2) };
               return out;
@@ -501,6 +519,12 @@ def main():
             dev("god on")
             dev("tick 180")
             check("boss: spawned with health bar", ev("__HC__.arena.boss !== null") and ev("__HC__.arena.bossHealth !== null"))
+            boss_tell = page.evaluate("""() => {
+              const a = __HC__.arena; const b = a.boss; let cast = false;
+              for (let i = 0; i < 220; i++) { __HC__.devExec('tick 1'); if (b.state === 'cast') cast = true; }
+              return { cast, rot: a.act.boss.rotation };
+            }""")
+            check("boss: signature pattern in rotation + cast telegraph before patterns", "cleave" in boss_tell["rot"] and boss_tell["cast"] is True, str(boss_tell))
             dev("dmg 800")
             dev("tick 40")
             check("boss: enrages into phase 2 and summons adds", ev("__HC__.arena.boss?.phase") == 2 and ev("__HC__.arena.enemies.length") >= 2)
@@ -579,6 +603,25 @@ def main():
               return { level: __HC__.run.level, xp: __HC__.run.xp, points: __HC__.run.attrPoints, kills: __HC__.run.stats.kills };
             }""")
             check("roguelike: kills grant no XP, no level-ups, no attribute points", xp_kill["kills"] > 0 and xp_kill["level"] == 1 and xp_kill["xp"] == 0 and xp_kill["points"] == 0, str(xp_kill))
+            perks = page.evaluate("""() => {
+              const a = __HC__.arena;
+              __HC__.devExec('perk kill_frenzy'); __HC__.devExec('perk dash_shock'); __HC__.devExec('perk hex_burst'); __HC__.devExec('perk crit_shard');
+              a.killCounter = 9; a.enemies.length = 0; a.spawnTimer = 1e9;
+              const g = a.spawnEnemy('grunt', 3, 0, {}); g.state = 'idle'; g.spawnT = 0; a.killEnemy(g, 0, 1);
+              const frenzyT = a.frenzyT; a.shots.length = 0; a.shoot(); const frenzyShots = a.shots.length;
+              a.enemies.length = 0;
+              const g2 = a.spawnEnemy('grunt', a.player.x + 1.2, a.player.z, {}); g2.state = 'idle'; g2.spawnT = 0; const hp0 = g2.hp; a.dashShockwave();
+              const dashDmg = hp0 - g2.hp;
+              a.enemies.length = 0;
+              const h1 = a.spawnEnemy('grunt', 2, 0, {}); h1.state = 'idle'; h1.spawnT = 0; h1.hp = 10; h1.maxHp = 100; h1.hexT = 2;
+              const h2 = a.spawnEnemy('grunt', 2.8, 0, {}); h2.state = 'idle'; h2.spawnT = 0; h2.hp = 100; h2.maxHp = 100;
+              a.killEnemy(h1, 0, 1);
+              a.enemies.length = 0; a.shots.length = 0;
+              const c = a.spawnEnemy('grunt', 4, 0, {}); c.state = 'idle'; c.spawnT = 0; c.hp = 500; c.maxHp = 500;
+              a.dealDamage(c, 5, true, 0, 0, 1, true, {});
+              return { runPerks: __HC__.run.perks.slice(), frenzyT, frenzyShots, dashDmg, hexDmg: 100 - h2.hp, shardShots: a.shots.length };
+            }""")
+            check("perks: triggered run perks work (frenzy, dash shockwave, hex detonation, crit shards)", "kill_frenzy" in perks["runPerks"] and perks["frenzyT"] > 0 and perks["frenzyShots"] >= 2 and perks["dashDmg"] > 0 and perks["hexDmg"] > 0 and perks["shardShots"] >= 2, str(perks))
             key("KeyI")
             check("roguelike: I opens the character sheet (no inventory tab)", wait_until(lambda: ev("__HC__.overlay?.tab") == "character") and page.locator('[data-action="overlay-tab"]').count() == 3 and page.locator('[data-action="overlay-tab"][data-arg="inventory"]').count() == 0)
             check("roguelike: character sheet has no level/XP, lists items", "LEVEL " not in page.inner_text(".overlay-body") and "SIGNATURE WEAPON" in page.inner_text(".overlay-body") and "ITEMS" in page.inner_text(".overlay-body"))
@@ -589,7 +632,8 @@ def main():
             dev("tp 0 -5.2")
             dev("tick 50")
             check("roguelike: portal leads to reward screen", wait_until(lambda: screen() == "reward"))
-            check("roguelike: reward cards explain how the item changes the Heel", page.locator(".reward-cards .item-note").count() == 3 and "Bag" not in page.inner_text(".reward-screen"))
+            check("roguelike: reward cards explain how the item changes the Heel", page.locator('[data-action="pick-reward"] .item-note').count() == 3 and "Bag" not in page.inner_text(".reward-screen"))
+            check("reward: cards show stat deltas vs current build", page.locator(".reward-cards .item-delta").count() == 3)
             before_reward = ev("(() => ({ stats: JSON.stringify(__HC__.runStats()), weapon: __HC__.run.equipment.weapon?.uid, relics: __HC__.run.relics.length }))()")
             click('[data-action="pick-reward"]')
             check("roguelike: picking a reward returns to the map", wait_until(lambda: screen() == "map"))
@@ -614,8 +658,23 @@ def main():
             check("roguelike: dev give applies to the Heel and stacked items are listed", relics_n >= 1 and ev("__HC__.run.inventory.items.length") == 0 and page.locator(".overlay-body .relic-row").count() >= relics_n, f"relics={relics_n} rows={page.locator('.overlay-body .relic-row').count()}")
             key("Escape")
             check("roguelike: overlay closes back to map", wait_until(lambda: ev("__HC__.overlay") is None))
+            # Reward perk card: inject a known unowned perk on a fresh cache reward and pick it.
+            dev("node treasure 4 1")
+            check("reward: cache opens", wait_until(lambda: screen() == "reward"))
+            ev("__HC__.run.pendingReward.perk = { id: 'low_hp_dash', name: 'Cornered Rat', desc: 'Below 30% HP, dash recharges 60% faster.', icon: 'heart' }; __HC__.renderAll('reward-perk')")
+            check("reward: perk card offered alongside items", page.locator('[data-action="pick-perk"]').count() == 1 and "Cornered Rat" in page.inner_text(".reward-cards"))
+            click('[data-action="pick-perk"]')
+            check("reward: picking the perk adds it to the run", wait_until(lambda: screen() == "map") and "low_hp_dash" in ev("__HC__.run.perks"))
+            # Altar event node: take the blood bargain.
+            dev("node event 4 1")
+            check("event: altar screen opens with a blood bargain", wait_until(lambda: screen() == "event") and "BLOOD BARGAIN" in page.inner_text(".event-screen"))
+            ev("__HC__.run.hp = 80")
+            perks_before = ev("__HC__.run.perks.length")
+            click('[data-action="event-perk"]')
+            check("event: taking the perk costs HP and returns to the map", wait_until(lambda: screen() == "map") and ev("__HC__.run.perks.length") == perks_before + 1 and ev("__HC__.run.hp") == 60)
 
             # ---------- K. dev console toggle ----------
+            check("telemetry: finished runs are recorded locally", "runs=" in dev("telemetry") and ev("(JSON.parse(localStorage.getItem('hellcube.telemetry.v1')) || {}).runs || 0") >= 1, dev("telemetry"))
             ev("__HC__.devExec('goto title')")
             time.sleep(0.4)
             page.keyboard.press("F2")
