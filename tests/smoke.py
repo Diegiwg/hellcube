@@ -95,19 +95,25 @@ def main():
             focused = lambda: ev("document.querySelector('.focused')?.dataset.fid || null")
             screen = lambda: ev("__HC__.screen")
 
-            def click(sel, wait=0.35):
+            def frames(n=2):
+                # Wait for n real animation frames, so the test is robust even when headless rendering is slow.
+                page.evaluate("n => new Promise(res => { let c = 0; const tick = () => { if (++c >= n) res(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })", n)
+
+            def click(sel, wait=0.15):
                 page.wait_for_selector(sel, timeout=8000)
                 page.click(sel)
+                frames(2)
                 time.sleep(wait)
 
-            def press_btn(i, hold=0.6, after=0.6):
+            def press_btn(i, hold=2, after=2):
                 ev(f"window.__pad.buttons[{i}].pressed = true; window.__pad.buttons[{i}].value = 1")
-                time.sleep(hold)
+                frames(hold)
                 ev(f"window.__pad.buttons[{i}].pressed = false; window.__pad.buttons[{i}].value = 0")
-                time.sleep(after)
+                frames(after)
 
-            def key(code, wait=0.55):
+            def key(code, wait=0.1):
                 page.keyboard.press(code)
+                frames(2)
                 time.sleep(wait)
 
             # ---------- A. boot & title ----------
@@ -279,18 +285,18 @@ def main():
             time.sleep(0.8)
             check("manual mode: no auto fire without input", ev("__HC__.arena.player.firing") is False)
             ev("window.__pad.buttons[7].pressed = true; window.__pad.buttons[7].value = 1")
-            time.sleep(0.6)
+            frames(3)
             firing_rt = ev("__HC__.arena.player.firing")
             ev("window.__pad.buttons[7].pressed = false; window.__pad.buttons[7].value = 0")
+            frames(2)
             check("manual mode: RT fires along last aim", firing_rt is True)
-            time.sleep(0.4)
             ev("window.__pad.axes[2] = -1")
-            time.sleep(0.7)
+            frames(3)
             stick_only_firing = ev("__HC__.arena.player.firing")
             aim_changed = ev("__HC__.arena.player.aimX < -0.5")
             ev("window.__pad.axes[2] = 0")
+            frames(2)
             check("manual mode: aim stick only aims, it never fires", stick_only_firing is False and aim_changed is True, f"firing={stick_only_firing} aim_changed={aim_changed}")
-            time.sleep(0.3)
             # verify the toggles through the Options UI and check persistence
             dev("goto title")
             time.sleep(0.4)
