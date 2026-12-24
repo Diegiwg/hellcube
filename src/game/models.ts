@@ -7,6 +7,63 @@ import { BuildStats, CharacterDef, CharacterPalette, Equipment, WeaponSpec } fro
 import { LayoutId, Obstacle } from "./layout";
 import { ORDERS } from "./orders";
 import type { Enemy, EBullet, Gib, Decal, Hazard, Particle, Pickup, PlayerState, Shot } from "./arena";
+import models3dJson from "../gamedata/models3d.json";
+import { compileModels, drawModelDef, makeRoles, type CompiledModel, type ModelsFile } from "./voxel";
+
+const MODELS = compileModels(models3dJson as unknown as ModelsFile);
+const roleCache = new Map<string, Uint32Array>();
+
+function shadeInt(hex: number, f: number): number {
+  const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 255) * f)));
+  const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 255) * f)));
+  const b = Math.max(0, Math.min(255, Math.round((hex & 255) * f)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function heelRoles(ch: CharacterDef): Uint32Array {
+  const key = `h:${ch.id}`;
+  let r = roleCache.get(key);
+  if (!r) {
+    r = makeRoles({ body: ch.palette.body, armor: ch.palette.armor, accent: ch.palette.accent, glow: ch.palette.glow, skin: ch.palette.skin });
+    roleCache.set(key, r);
+  }
+  return r;
+}
+
+function enemyRoles(act: ActDef, kind: "grunt" | "spitter" | "brute" | "wisp"): Uint32Array {
+  const key = `e:${act.id}:${kind}`;
+  let r = roleCache.get(key);
+  if (!r) {
+    const tint = act.tints[kind];
+    r = makeRoles({
+      body: tint,
+      armor: shadeInt(tint, 0.62),
+      accent: hexOfRgb(act.accent),
+      glow: act.palette.torch,
+      skin: 0xe8dfc8,
+      bone: 0xd9cdb4,
+      tint,
+      core: act.palette.torch,
+    });
+    roleCache.set(key, r);
+  }
+  return r;
+}
+
+function bossRoles(act: ActDef): Uint32Array {
+  const key = `b:${act.id}`;
+  let r = roleCache.get(key);
+  if (!r) {
+    const p = act.boss.palette;
+    r = makeRoles({ body: p.body, armor: p.armor, accent: p.accent, glow: p.glow, skin: p.bone, bone: p.bone, tint: p.body, core: p.glow });
+    roleCache.set(key, r);
+  }
+  return r;
+}
+
+function getModel(id: string): CompiledModel | undefined {
+  return MODELS.get(id);
+}
 
 const ELITE_HEX: Record<EliteMod, number> = {
   frenzied: 0xff7a3a,
@@ -561,9 +618,9 @@ export function drawChargeTelegraph(
 // Player
 // ===========================================================================
 
-function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPalette, time: number, kickAmt: number): void {
+function drawWeapon(m: ModelCtx, w: WeaponSpec, kick: number, pal: CharacterPalette, time: number, kickAmt: number, yOff = 0): void {
   const x = 0.31;
-  const y = 0.84;
+  const y = 0.84 + yOff;
   const z = 0.6 - kick;
   const k = kickAmt;
   switch (w.archetype) {
@@ -644,48 +701,35 @@ export function drawPlayer(
 
   const pal = ch.palette;
   const flash = p.hurtFlash;
-  const m = useModel(r, p.x, p.z, p.yaw);
-  const bob = Math.sin(p.walkPhase * 2) * 0.03;
   const moving = Math.hypot(p.vx, p.vz) > 0.7;
-  const swing = moving ? Math.sin(p.walkPhase) * 0.16 : 0;
   shadow(r, p.x, p.z, 0.95);
 
-  // Cape / banner on the back (class accent)
-  m.add(0, 0.8 + bob, -0.24, 0.42, 0.52, 0.08, dh(pal.armor, 0.75), 0, flash);
-  // Legs
-  m.add(-0.13, 0.22 + Math.abs(swing) * 0.05, swing, 0.16, 0.42, 0.18, dh(pal.body, 0.85), 0, flash);
-  m.add(0.13, 0.22 + Math.abs(swing) * 0.05, -swing, 0.16, 0.42, 0.18, dh(pal.body, 0.85), 0, flash);
-  m.add(-0.13, 0.08, swing + 0.03, 0.19, 0.14, 0.26, dh(pal.body, 0.55), 0, flash);
-  m.add(0.13, 0.08, -swing + 0.03, 0.19, 0.14, 0.26, dh(pal.body, 0.55), 0, flash);
-  // Torso
-  m.add(0, 0.68 + bob, 0, 0.48, 0.5, 0.32, pal.armor, 0, flash);
-  m.add(0, 0.73 + bob, 0.17, 0.26, 0.24, 0.06, pal.accent, 0, flash);
-  m.add(0, 0.75 + bob, 0.21, 0.1, 0.1, 0.04, pal.glow, 0.55, 0);
-  m.add(0, 0.45 + bob, 0, 0.52, 0.1, 0.36, dh(pal.accent, 0.65), 0, flash);
-  // Shoulders
-  m.add(-0.33, 0.88 + bob, 0, 0.2, 0.16, 0.24, dh(pal.armor, 0.8), 0, flash);
-  m.add(0.33, 0.88 + bob, 0, 0.2, 0.16, 0.24, dh(pal.armor, 0.8), 0, flash);
-  // Head + glowing eyes + horns
-  m.add(0, 1.14 + bob, 0.02, 0.36, 0.34, 0.34, pal.skin, 0, flash);
-  m.add(-0.085, 1.17 + bob, 0.2, 0.075, 0.06, 0.04, pal.glow, 1, 0);
-  m.add(0.085, 1.17 + bob, 0.2, 0.075, 0.06, 0.04, pal.glow, 1, 0);
-  m.add(-0.21, 1.36 + bob, 0, 0.1, 0.2, 0.1, pal.accent, 0, flash);
-  m.add(0.21, 1.36 + bob, 0, 0.1, 0.2, 0.1, pal.accent, 0, flash);
-  m.add(-0.27, 1.49 + bob, 0, 0.08, 0.14, 0.08, pal.accent, 0, flash);
-  m.add(0.27, 1.49 + bob, 0, 0.08, 0.14, 0.08, pal.accent, 0, flash);
-  // Left arm
-  m.add(-0.32, 0.68 + bob, -swing * 0.7, 0.14, 0.36, 0.14, dh(pal.body, 0.95), 0, flash);
-  // Right arm + weapon
-  const kick = p.weaponKick * 0.09;
-  m.add(0.31, 0.8 + bob, 0.2 - kick * 0.5, 0.14, 0.14, 0.36, dh(pal.body, 0.95), 0, flash);
-  m.add(0.31, 0.8 + bob, 0.42 - kick, 0.16, 0.16, 0.16, pal.skin, 0, flash);
-  drawWeapon(m, weapon, kick, pal, time, p.weaponKick);
-
-  // Dash ghosting cubes around the player
-  if (p.dashT > 0) {
-    m.addRgb(-0.4, 0.7, -0.1, 0.2, 0.5, 0.2, rgb(pal.glow), 0.7, 0);
-    m.addRgb(0.4, 0.7, -0.1, 0.2, 0.5, 0.2, rgb(pal.glow), 0.7, 0);
+  // Data-driven Heel model with idle / walk / dash animations.
+  const model = getModel(`heel_${ch.id}`) ?? getModel("heel_heel");
+  if (model) {
+    let anim = "idle";
+    let at = time;
+    if (p.dashT > 0) {
+      anim = "dash";
+      at = 0;
+    } else if (moving) {
+      anim = "walk";
+      at = ((p.walkPhase / TAU) % 1) * 0.62;
+    }
+    drawModelDef(r, model, { x: p.x, z: p.z, yaw: p.yaw, roles: heelRoles(ch), anim, time: at, flash });
+  } else {
+    // Fallback cube body if the model pack is missing.
+    const m = useModel(r, p.x, p.z, p.yaw);
+    const bob = Math.sin(p.walkPhase * 2) * 0.03;
+    m.add(0, 0.68 + bob, 0, 0.48, 0.5, 0.32, pal.armor, 0, flash);
+    m.add(0, 1.14 + bob, 0.02, 0.36, 0.34, 0.34, pal.skin, 0, flash);
   }
+
+  // Weapon in the right hand (procedural per archetype, with recoil + bob).
+  const m = useModel(r, p.x, p.z, p.yaw);
+  const kick = p.weaponKick * 0.09;
+  const bobY = moving ? Math.abs(Math.sin(p.walkPhase)) * 0.035 : Math.sin(time * 2.4) * 0.02;
+  drawWeapon(m, weapon, kick, pal, time, p.weaponKick, bobY);
   void eq;
   void stats;
 }
@@ -701,257 +745,120 @@ function drawCrown(m: ModelCtx, y: number, z: number, s: number, hex: number): v
 }
 
 function drawGrunt(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
-  const tint = act.tints.grunt;
   const s = e.sizeMul;
-  const hop = Math.abs(Math.sin(e.walkPhase)) * 0.09;
   const f = e.hitFlash;
-  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.92 * s);
-  const sw = Math.sin(e.walkPhase) * 0.18;
-  // feet
-  m.add(-0.2 * s, 0.09, sw, 0.22 * s, 0.16 * s, 0.3 * s, dh(tint, 0.45), 0, f);
-  m.add(0.2 * s, 0.09, -sw, 0.22 * s, 0.16 * s, 0.3 * s, dh(tint, 0.45), 0, f);
-  // body
-  m.add(0, 0.56 + hop, 0, 0.72 * s, 0.62 * s, 0.64 * s, tint, 0, f);
-  m.add(0, 0.27 + hop * 0.5, 0.02, 0.74 * s, 0.2 * s, 0.66 * s, dh(tint, 0.65), 0, f);
-  // arms
-  m.add(-0.46 * s, 0.6 + hop, sw * 0.9, 0.18 * s, 0.36 * s, 0.18 * s, dh(tint, 0.85), 0, f);
-  m.add(0.46 * s, 0.6 + hop, -sw * 0.9, 0.18 * s, 0.36 * s, 0.18 * s, dh(tint, 0.85), 0, f);
-  m.add(-0.48 * s, 0.4 + hop, sw * 0.9 + 0.05, 0.22 * s, 0.2 * s, 0.22 * s, dh(tint, 1.1), 0, f);
-  m.add(0.48 * s, 0.4 + hop, -sw * 0.9 + 0.05, 0.22 * s, 0.2 * s, 0.22 * s, dh(tint, 1.1), 0, f);
-  // head
-  m.add(0, 1.03 + hop, 0.12 * s, 0.46 * s, 0.4 * s, 0.42 * s, dh(tint, 1.15), 0, f);
-  m.add(-0.11 * s, 1.08 + hop, 0.34 * s, 0.09 * s, 0.08 * s, 0.05, 0xffe066, 1, 0);
-  m.add(0.11 * s, 1.08 + hop, 0.34 * s, 0.09 * s, 0.08 * s, 0.05, 0xffe066, 1, 0);
-  m.add(-0.1 * s, 0.88 + hop, 0.33 * s, 0.07 * s, 0.1 * s, 0.06, 0xe8dfc8, 0, f);
-  m.add(0.1 * s, 0.88 + hop, 0.33 * s, 0.07 * s, 0.1 * s, 0.06, 0xe8dfc8, 0, f);
+  const model = getModel("grunt");
+  if (model) {
+    const anim = e.state === "windup" ? "attack" : e.cd < 0.22 ? "attack" : "walk";
+    const at = anim === "attack" ? Math.max(0, 0.45 - Math.min(0.45, e.cd)) : ((e.walkPhase / TAU) % 1) * 0.5 + e.id * 0.13;
+    drawModelDef(r, model, { x: e.x, z: e.z, yaw: e.yaw, roles: enemyRoles(act, "grunt"), anim, time: at, flash: f, scale: s });
+  }
   if (e.elite) {
-    drawCrown(m, 1.34 + hop, 0.12 * s, s, ELITE_HEX[e.mod ?? "frenzied"]);
-    m.addRgb(0, 0.7 + hop, 0.33 * s, 0.16 * s, 0.16 * s, 0.05, rgb(ELITE_HEX[e.mod ?? "frenzied"]), 0.9);
+    const top = (model?.top ?? 1.5) * s;
+    const m = useModel(r, e.x, e.z, e.yaw);
+    drawCrown(m, top + 0.02, 0.1 * s, s, ELITE_HEX[e.mod ?? "frenzied"]);
+    m.addRgb(0, 0.72 * s, 0.3 * s, 0.16 * s, 0.16 * s, 0.05, rgb(ELITE_HEX[e.mod ?? "frenzied"]), 0.9);
   }
   void time;
 }
 
 function drawSpitter(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
-  const tint = act.tints.spitter;
   const s = e.sizeMul;
-  const float = Math.sin(e.anim * 2.2 + e.orbitAngle) * 0.09;
   const f = e.hitFlash;
-  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.82 * s);
-  const charge = e.cd < 0.3 ? 1 : 0;
-  const pulse = 1 + Math.sin(e.anim * 5) * 0.08;
-  // tendrils
-  m.add(-0.16 * s, 0.62 + float, 0.05, 0.12 * s, 0.24 * s, 0.12 * s, dh(tint, 0.6), 0, f);
-  m.add(0.16 * s, 0.58 + float, -0.05, 0.12 * s, 0.28 * s, 0.12 * s, dh(tint, 0.6), 0, f);
-  // body
-  m.add(0, 0.98 + float, 0, 0.64 * s, 0.64 * s, 0.6 * s, tint, 0, f);
-  m.add(0, 1.31 + float, -0.04, 0.44 * s, 0.18 * s, 0.4 * s, dh(tint, 1.2), 0, f);
-  // side sacs
-  m.add(-0.39 * s, 0.88 + float, 0, 0.22 * s * pulse, 0.26 * s * pulse, 0.24 * s, dh(tint, 0.8), 0, f);
-  m.add(0.39 * s, 0.88 + float, 0, 0.22 * s * pulse, 0.26 * s * pulse, 0.24 * s, dh(tint, 0.8), 0, f);
-  // glowing maw
-  const ms = 1 + charge * 0.14;
-  m.add(0, 0.96 + float, 0.31 * s, 0.34 * s * ms, 0.26 * s * ms, 0.1 * s, dh(tint, 1.5), 1, 0);
-  m.add(0, 0.96 + float, 0.37 * s, 0.17 * s, 0.11 * s, 0.05, 0x1a1a10, 0, 0);
-  // eyes
-  m.add(-0.16 * s, 1.21 + float, 0.28 * s, 0.08 * s, 0.08 * s, 0.06, 0xffe066, 1, 0);
-  m.add(0.16 * s, 1.21 + float, 0.28 * s, 0.08 * s, 0.08 * s, 0.06, 0xffe066, 1, 0);
-  if (e.elite) drawCrown(m, 1.48 + float, -0.02, s, ELITE_HEX[e.mod ?? "frenzied"]);
+  const model = getModel("spitter");
+  if (model) {
+    const charging = e.cd < 0.35;
+    const anim = charging ? "attack" : "idle";
+    const at = charging ? Math.max(0, 0.6 - Math.min(0.6, e.cd)) : time + e.anim + e.id * 0.37;
+    drawModelDef(r, model, { x: e.x, z: e.z, yaw: e.yaw, roles: enemyRoles(act, "spitter"), anim, time: at, flash: f, scale: s });
+  }
+  if (e.elite) {
+    const top = (model?.top ?? 1.75) * s;
+    const m = useModel(r, e.x, e.z, e.yaw);
+    drawCrown(m, top + 0.04, -0.02, s, ELITE_HEX[e.mod ?? "frenzied"]);
+  }
   void time;
 }
 
 function drawBrute(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
-  const tint = act.tints.brute;
   const s = e.sizeMul;
   const f = e.hitFlash;
-  const windup = e.state === "windup";
-  const charging = e.state === "charge";
-  const shakeX = windup ? Math.sin(time * 46) * 0.045 : 0;
-  const m = useModel(r, e.x + shakeX, e.z, e.yaw);
-  const bob = Math.abs(Math.sin(e.walkPhase)) * 0.07;
-  const sw = Math.sin(e.walkPhase) * 0.2;
-  const lean = charging ? 0.16 : 0;
-  const coreHex = act.palette.torch;
-  const corePulse = windup ? 1.18 + 0.1 * Math.sin(time * 24) : 1 + 0.08 * Math.sin(e.anim * 6);
   shadow(r, e.x, e.z, 1.55 * s);
-  // legs
-  m.add(-0.28 * s, 0.27, sw, 0.32 * s, 0.52 * s, 0.36 * s, dh(tint, 0.55), 0, f);
-  m.add(0.28 * s, 0.27, -sw, 0.32 * s, 0.52 * s, 0.36 * s, dh(tint, 0.55), 0, f);
-  m.add(-0.28 * s, 0.09, sw + 0.06, 0.36 * s, 0.18 * s, 0.46 * s, dh(tint, 0.4), 0, f);
-  m.add(0.28 * s, 0.09, -sw + 0.06, 0.36 * s, 0.18 * s, 0.46 * s, dh(tint, 0.4), 0, f);
-  // torso
-  m.add(0, 1.02 + bob, lean, 1.06 * s, 0.95 * s, 0.82 * s, tint, 0, f);
-  m.add(0, 0.6 + bob, lean, 0.94 * s, 0.3 * s, 0.86 * s, dh(tint, 0.65), 0, f);
-  // shoulders + arms + fists
-  m.add(-0.72 * s, 1.4 + bob, lean, 0.48 * s, 0.48 * s, 0.52 * s, dh(tint, 0.8), 0, f);
-  m.add(0.72 * s, 1.4 + bob, lean, 0.48 * s, 0.48 * s, 0.52 * s, dh(tint, 0.8), 0, f);
-  const armSwing = charging ? 0.3 : sw * 0.5;
-  m.add(-0.84 * s, 0.96 + bob, lean + armSwing, 0.36 * s, 0.82 * s, 0.38 * s, dh(tint, 0.92), 0, f);
-  m.add(0.84 * s, 0.96 + bob, lean - armSwing, 0.36 * s, 0.82 * s, 0.38 * s, dh(tint, 0.92), 0, f);
-  m.add(-0.86 * s, 0.5 + bob, lean + armSwing + 0.05, 0.5 * s, 0.48 * s, 0.5 * s, dh(tint, 1.12), 0, f);
-  m.add(0.86 * s, 0.5 + bob, lean - armSwing + 0.05, 0.5 * s, 0.48 * s, 0.5 * s, dh(tint, 1.12), 0, f);
-  // head
-  m.add(0, 1.8 + bob, 0.12 * s + lean, 0.48 * s, 0.44 * s, 0.46 * s, dh(tint, 1.18), 0, f);
-  m.add(-0.26 * s, 2.08 + bob, 0.1 * s, 0.12 * s, 0.32 * s, 0.12 * s, 0xd9cdb4, 0, f);
-  m.add(0.26 * s, 2.08 + bob, 0.1 * s, 0.12 * s, 0.32 * s, 0.12 * s, 0xd9cdb4, 0, f);
-  m.addRgb(-0.12 * s, 1.85 + bob, 0.36 * s + lean, 0.1 * s, 0.09 * s, 0.05, rgb(windup ? 0xffffff : coreHex), 1);
-  m.addRgb(0.12 * s, 1.85 + bob, 0.36 * s + lean, 0.1 * s, 0.09 * s, 0.05, rgb(windup ? 0xffffff : coreHex), 1);
-  // chest core
-  m.addRgb(0, 1.14 + bob, 0.43 * s + lean, 0.32 * s * corePulse, 0.32 * s * corePulse, 0.1, rgb(coreHex), 1);
-  // back spikes
-  m.add(-0.26 * s, 1.55 + bob, -0.42 * s, 0.16 * s, 0.32 * s, 0.16 * s, dh(tint, 0.7), 0, f);
-  m.add(0.26 * s, 1.55 + bob, -0.42 * s, 0.16 * s, 0.32 * s, 0.16 * s, dh(tint, 0.7), 0, f);
-  if (e.elite) drawCrown(m, 2.28 + bob, 0.12 * s, s, ELITE_HEX[e.mod ?? "frenzied"]);
-  if (windup) {
-    // gathering embers around the fists
-    for (let i = 0; i < 3; i++) {
-      const a = time * 12 + i * 2.1;
-      m.addRgb(-0.86 * s + Math.sin(a) * 0.35, 0.6 + Math.cos(a) * 0.25, 0.2, 0.09, 0.09, 0.09, rgb(coreHex), 1);
+  const model = getModel("brute");
+  if (model) {
+    let anim = "walk";
+    let at = ((e.walkPhase / TAU) % 1) * 0.66 + e.id * 0.17;
+    if (e.state === "windup") {
+      anim = "windup";
+      at = time;
+    } else if (e.state === "charge") {
+      anim = "charge";
+      at = 0;
+    } else if (e.state === "rest") {
+      anim = "idle";
+      at = time + e.anim;
     }
+    drawModelDef(r, model, { x: e.x, z: e.z, yaw: e.yaw, roles: enemyRoles(act, "brute"), anim, time: at, flash: f, scale: s });
   }
+  if (e.elite) {
+    const top = (model?.top ?? 2.45) * s;
+    const m = useModel(r, e.x, e.z, e.yaw);
+    drawCrown(m, top + 0.02, 0.1 * s, s, ELITE_HEX[e.mod ?? "frenzied"]);
+  }
+  void time;
 }
 
 function drawWisp(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
-  const tint = act.tints.wisp;
   const s = e.sizeMul;
   const f = e.hitFlash;
-  const float = Math.sin(e.anim * 2.4 + e.orbitAngle) * 0.12;
-  const m = useModel(r, e.x, e.z, e.yaw);
   shadow(r, e.x, e.z, 0.7 * s);
-  // tail cubes
-  m.add(0, 0.82 + float, 0, 0.18 * s, 0.18 * s, 0.18 * s, tint, 0.6, 0, time * 2.1);
-  m.add(0, 0.6 + float, 0, 0.12 * s, 0.12 * s, 0.12 * s, tint, 0.35, 0, time * 2.6);
-  // core
-  m.add(0, 1.12 + float, 0, 0.42 * s, 0.42 * s, 0.42 * s, f > 0.1 ? dh(tint, 1.4) : tint, 0.95, f, time * 1.8);
-  m.add(0, 1.12 + float, 0, 0.24 * s, 0.24 * s, 0.24 * s, 0xffffff, 1, 0, -time * 2.4);
-  // orbiters
-  for (let i = 0; i < 4; i++) {
-    const a = time * 2.3 * e.orbitDir + (i * TAU) / 4;
-    const rad = 0.52 * s;
-    m.addRgb(Math.sin(a) * rad, 1.12 + float + Math.sin(time * 3 + i * 1.7) * 0.14, Math.cos(a) * rad, 0.14 * s, 0.14 * s, 0.14 * s, rgb(tint), 1, time * 3 + i);
+  const model = getModel("wisp");
+  if (model) {
+    const charging = e.cd < 0.25;
+    const anim = charging ? "attack" : "idle";
+    const at = charging ? Math.max(0, 0.7 - Math.min(0.7, e.cd)) : time + e.anim + e.id * 0.41;
+    drawModelDef(r, model, { x: e.x, z: e.z, yaw: e.yaw, roles: enemyRoles(act, "wisp"), anim, time: at, flash: f, scale: s });
   }
   if (e.elite) {
+    const m = useModel(r, e.x, e.z, e.yaw);
     for (let i = 0; i < 5; i++) {
       const a = time * 1.4 + (i * TAU) / 5;
-      m.addRgb(Math.sin(a) * 0.42 * s, 1.5 + float, Math.cos(a) * 0.42 * s, 0.1, 0.16, 0.1, rgb(ELITE_HEX[e.mod ?? "frenzied"]), 0.95, a);
+      m.addRgb(Math.sin(a) * 0.42 * s, 1.5 + Math.sin(e.anim * 2.4 + e.orbitAngle) * 0.12, Math.cos(a) * 0.42 * s, 0.1, 0.16, 0.1, rgb(ELITE_HEX[e.mod ?? "frenzied"]), 0.95, a);
     }
   }
+  void time;
 }
 
 function drawBoss(r: CubeSink, e: Enemy, act: ActDef, time: number): void {
-  const pal = act.boss.palette;
   const f = e.hitFlash;
   const dying = e.state === "dying";
-  const windup = e.state === "windup";
-  const charging = e.state === "charge";
-  const casting = e.state === "cast";
-  const shakeX = dying ? Math.sin(time * 60) * 0.12 : windup ? Math.sin(time * 40) * 0.06 : 0;
-  const m = useModel(r, e.x + shakeX, e.z, e.yaw);
-  const bob = dying ? 0 : Math.sin(e.walkPhase * 2) * 0.05;
-  const sw = dying ? 0 : Math.sin(e.walkPhase) * 0.2;
-  const lean = charging ? 0.3 : casting ? 0.06 : 0;
-  const raise = casting ? 0.2 : 0;
-  const body = pal.body;
-  const armor = pal.armor;
-  const accent = pal.accent;
-  const glowHex = pal.glow;
-  const bone = pal.bone;
   const flash = dying ? 0.45 + 0.45 * Math.sin(time * 34) : f;
-  const corePulse = casting ? 1.2 + 0.12 * Math.sin(time * 14) : windup ? 1.25 + 0.1 * Math.sin(time * 24) : 1 + 0.1 * Math.sin(e.anim * 5);
   shadow(r, e.x, e.z, 3.3);
-
-  // Legs
-  m.add(-0.58, 0.38, sw, 0.64, 0.74, 0.7, armor, 0, flash);
-  m.add(0.58, 0.38, -sw, 0.64, 0.74, 0.7, armor, 0, flash);
-  m.add(-0.58, 0.1, sw + 0.12, 0.72, 0.2, 0.94, dh(armor, 0.7), 0, flash);
-  m.add(0.58, 0.1, -sw + 0.12, 0.72, 0.2, 0.94, dh(armor, 0.7), 0, flash);
-  // Torso
-  m.add(0, 1.78 + bob, lean, 1.72, 1.5, 1.26, body, 0, flash);
-  m.add(0, 1.0 + bob, lean, 1.52, 0.36, 1.16, armor, 0, flash);
-  // Chest plates + core
-  m.add(-0.56, 1.98 + bob, 0.62 + lean, 0.5, 0.62, 0.14, armor, 0, flash);
-  m.add(0.56, 1.98 + bob, 0.62 + lean, 0.5, 0.62, 0.14, armor, 0, flash);
-  m.addRgb(0, 1.95 + bob, 0.67 + lean, 0.5 * corePulse, 0.5 * corePulse, 0.14, rgb(windup ? 0xffffff : glowHex), 1);
-  // Act-specific torso details
-  if (act.boss.id === "glutton") {
-    m.add(0, 1.34 + bob, 0.1 + lean, 1.94, 0.86, 1.44, dh(body, 1.14), 0, flash);
-    for (let i = -1; i <= 1; i++) {
-      const p = 0.8 + 0.2 * Math.sin(e.anim * 4 + i);
-      m.addRgb(i * 0.5, 1.42 + bob + (i === 0 ? 0.18 : 0), 0.83 + lean, 0.26 * p, 0.26 * p, 0.1, rgb(glowHex), 0.95);
-    }
-  } else if (act.boss.id === "butcher") {
-    // Bone apron
-    for (let i = -1; i <= 1; i++) {
-      m.add(i * 0.36, 0.86 + bob, 0.6 + lean, 0.26, 0.42, 0.1, bone, 0, flash);
-    }
-    m.add(-0.9, 1.7 + bob, 0.62 + lean, 0.3, 0.7, 0.1, bone, 0, flash);
-    m.add(0.9, 1.7 + bob, 0.62 + lean, 0.3, 0.7, 0.1, bone, 0, flash);
-  } else if (act.boss.id === "crowned") {
-    // Gilded ribcage
-    m.add(-0.55, 1.5 + bob, 0.66 + lean, 0.56, 0.14, 0.1, accent, 0, flash);
-    m.add(0.55, 1.5 + bob, 0.66 + lean, 0.56, 0.14, 0.1, accent, 0, flash);
-    m.add(0, 2.42 + bob, 0.66 + lean, 0.34, 0.2, 0.12, accent, 0, flash);
+  const model = getModel(`boss_${act.boss.id}`) ?? getModel("boss_butcher");
+  if (!model) return;
+  let anim = "idle";
+  let at = time + e.id * 0.7;
+  if (dying) {
+    anim = "die";
+    at = 1.4 - Math.min(1.4, Math.max(0, e.stateT));
+  } else if (e.state === "cast") {
+    anim = "cast";
+    at = time;
+  } else if (e.state === "windup") {
+    anim = "windup";
+    at = time;
+  } else if (e.state === "charge") {
+    anim = "charge";
+    at = 0;
   }
-  // Shoulders
-  m.add(-1.24, 2.38 + bob + raise * 0.5, lean, 0.76, 0.74, 0.78, armor, 0, flash);
-  m.add(1.24, 2.38 + bob + raise * 0.5, lean, 0.76, 0.74, 0.78, armor, 0, flash);
-  m.add(-1.3, 2.88 + bob + raise * 0.5, lean, 0.24, 0.36, 0.24, bone, 0, flash);
-  m.add(1.3, 2.88 + bob + raise * 0.5, lean, 0.24, 0.36, 0.24, bone, 0, flash);
-  // Arms
-  m.add(-1.36, 1.66 + bob + raise, lean + 0.05, 0.54, 1.15, 0.54, body, 0, flash);
-  m.add(1.36, 1.66 + bob + raise, lean + 0.05, 0.54, 1.15, 0.54, body, 0, flash);
-  // Left fist
-  m.add(-1.38, 0.94 + bob + raise * 1.4, 0.16 + lean + raise * 0.4, 0.78, 0.76, 0.78, armor, 0, flash);
-  m.add(-1.38, 0.62 + bob + raise * 1.4, 0.2 + lean, 0.6, 0.16, 0.6, bone, 0, flash);
-  // Right arm: giant cleaver
-  const hz = 0.36 + lean + raise * 0.4;
-  const hy = 1.0 + bob + raise * 1.2;
-  m.add(1.38, 1.3 + bob + raise, hz, 0.22, 0.95, 0.22, dh(accent, 0.55), 0, flash);
-  m.add(1.38, hy, hz + 0.62, 0.2, 1.05, 1.05, accent, 0, flash);
-  m.addRgb(1.5, hy, hz + 1.16, 0.06, 0.95, 0.12, rgb(glowHex), 0.95);
-  m.addRgb(1.26, hy, hz + 1.16, 0.06, 0.95, 0.12, rgb(glowHex), 0.95);
-  m.add(1.38, hy + 0.42, hz + 0.62, 0.3, 0.2, 0.3, dh(accent, 0.7), 0, flash);
-  // Head
-  m.add(0, 3.02 + bob, 0.16 + lean, 0.9, 0.8, 0.82, dh(body, 1.12), 0, flash);
-  m.add(0, 2.64 + bob, 0.42 + lean, 0.74, 0.26, 0.56, bone, 0, flash);
-  for (const tx of [-0.24, -0.08, 0.08, 0.24]) {
-    m.add(tx, 2.8 + bob, 0.7 + lean, 0.1, 0.18, 0.1, dh(bone, 1.1), 0, flash);
-  }
-  // Eyes
-  m.addRgb(-0.24, 3.14 + bob, 0.58 + lean, 0.17, 0.17, 0.06, rgb(windup ? 0xffffff : glowHex), 1);
-  m.addRgb(0.24, 3.14 + bob, 0.58 + lean, 0.17, 0.17, 0.06, rgb(windup ? 0xffffff : glowHex), 1);
-  // Horns
-  m.add(-0.44, 3.5 + bob, 0.1 + lean, 0.22, 0.38, 0.22, bone, 0, flash);
-  m.add(0.44, 3.5 + bob, 0.1 + lean, 0.22, 0.38, 0.22, bone, 0, flash);
-  m.add(-0.56, 3.78 + bob, 0.1 + lean, 0.16, 0.3, 0.16, bone, 0, flash);
-  m.add(0.56, 3.78 + bob, 0.1 + lean, 0.16, 0.3, 0.16, bone, 0, flash);
-  m.add(-0.64, 4.0 + bob, 0.1 + lean, 0.12, 0.22, 0.12, bone, 0, flash);
-  m.add(0.64, 4.0 + bob, 0.1 + lean, 0.12, 0.22, 0.12, bone, 0, flash);
-  // Crown for the final boss
-  if (act.boss.id === "crowned") {
-    const cy = 3.52 + bob;
-    m.add(0, cy + 0.14, 0.16 + lean, 0.26, 0.36, 0.26, accent, 0.35, 0);
-    m.add(-0.28, cy + 0.06, 0.16 + lean, 0.2, 0.28, 0.2, accent, 0.35, 0);
-    m.add(0.28, cy + 0.06, 0.16 + lean, 0.2, 0.28, 0.2, accent, 0.35, 0);
-    m.add(-0.52, cy - 0.02, 0.16 + lean, 0.16, 0.22, 0.16, accent, 0.35, 0);
-    m.add(0.52, cy - 0.02, 0.16 + lean, 0.16, 0.22, 0.16, accent, 0.35, 0);
-    m.addRgb(0, cy + 0.16, 0.3 + lean, 0.12, 0.14, 0.06, rgb(glowHex), 1);
-  }
-  // Back spikes
-  for (const sx of [-0.48, 0, 0.48]) {
-    m.add(sx, 2.56 + bob, -0.66, 0.28, 0.52, 0.28, armor, 0, flash);
-  }
-  // Casting embers orbiting the core
-  if (casting || windup) {
-    for (let i = 0; i < 5; i++) {
-      const a = time * 4 + (i * TAU) / 5;
-      m.addRgb(Math.sin(a) * 1.4, 2.1 + Math.cos(a) * 0.6 + bob, 0.7 + lean + Math.cos(a) * 0.3, 0.14, 0.14, 0.14, rgb(glowHex), 1, a);
-    }
-  }
+  drawModelDef(r, model, { x: e.x, z: e.z, yaw: e.yaw, roles: bossRoles(act), anim, time: at, flash });
 }
 
 function enemyTopY(e: Enemy): number {
+  const m = getModel(e.kind);
+  if (m) return m.top * e.sizeMul;
   switch (e.kind) {
     case "grunt":
       return 1.5 * e.sizeMul;

@@ -139,6 +139,33 @@ Payloads follow the directory back-to-back in directory order. The runtime (`src
 
 With the current `audio-src/` pack: **28 assets (4 music + 24 SFX) · 3.44 MB · codec=ogg**. Without `audio-src/` files the compiler emits nothing and the game uses its procedural WebAudio synth. Prompts for every asset: [`AUDIO_PROMPTS.md`](AUDIO_PROMPTS.md).
 
+## `src/gamedata/models3d.json` — voxel entity rigs + animations
+
+Entity models (6 Heels, 4 enemies, 3 bosses) live as plain JSON and are edited with the visual modeler (`bun run modeler` → `tools/modeler.html` + `tools/modeler.ts`, served by `scripts/modeler.ts`). Both the game (`src/game/models.ts`) and the modeler compile the same file through `src/game/voxel.ts`.
+
+```json
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "heel_heel", "name": "The Heel", "category": "heel", "palette": "heel", "ref": "char-01_the-heel.png",
+      "parts": [
+        { "id": "torso", "group": "torso", "pos": [0, 1.02, 0], "size": [0.58, 0.5, 0.38], "color": "@armor", "shade": 1, "glow": 0 }
+      ],
+      "anims": [
+        { "name": "idle", "duration": 2.4, "loop": true, "tracks": { "torso": [{ "t": 0, "pos": [0, 0, 0] }, { "t": 0.6, "pos": [0, 0.028, 0] }] } }
+      ]
+    }
+  ]
+}
+```
+
+- **Coordinates:** local `x` = right, `y` = up, `z` = forward; `pos` is the cube center, `size` its dimensions. `group` is the animation group a part belongs to (e.g. `torso`, `head`, `armL`, `legR`, `cape`, `weapon`, `core`).
+- **Colors:** palette roles `@body`, `@armor`, `@accent`, `@glow`, `@skin`, `@bone`, `@tint`, `@core` resolved from the entity palette (Heel palette, act enemy tint, or boss palette), or fixed `#rrggbb`. `shade` multiplies the resolved color, `glow` feeds bloom.
+- **Transforms:** `yaw` (degrees) rotates a part around its `pivot` (default model origin). Keyframes interpolate linearly per group: `pos` = translation offset, `scale` = multiplier, `yaw` = extra rotation in degrees (e.g. an `orbit` group with all orbiters sharing the orb pivot spins around it).
+- **Runtime animation mapping:** Heels pick `idle` / `walk` / `dash`; enemies pick `idle` / `walk` / `attack` / `windup` / `charge` / `die`; bosses pick `idle` / `walk` / `cast` / `windup` / `charge` / `die`.
+- **Modeler features:** orbit/pan/zoom viewport, click-to-pick parts, part inspector, part add/duplicate/delete, animation list + track/keyframe editor, live palette preview, reference-art overlay, undo/redo, **Save** writes back to `src/gamedata/models3d.json` (POST `/api/models`).
+
 ## `assets/art/` — UI art thumbnails
 
 `scripts/gen-art.ts` converts selected approved images from `docs/reference/` into small JPEG thumbnails (`char-*.jpg`, `boss-*.jpg`, `act-1..3.jpg`, `merchant.jpg`, `end-death.jpg`, `end-victory.jpg`, `title.jpg`). They are referenced by relative URL from `src/ui/screens.ts` / `src/ui/icons.ts` and are always optional: a missing file triggers `onerror` and the voxel icon/gradient fallback remains visible.

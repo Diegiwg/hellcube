@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "python3 tests/smoke.py",
     "assets": "bun run scripts/gen-assets.ts",
-    "audio": "bun run scripts/compile-audio.ts"
+    "audio": "bun run scripts/compile-audio.ts",
+    "modeler": "bun run scripts/modeler.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",
