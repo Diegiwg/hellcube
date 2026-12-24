@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      pages_enabled: ${{ steps.pages_check.outputs.enabled }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,16 +37,36 @@ jobs:
       - name: Build static site
         run: bun run build
 
+      # GitHub Pages is not available for private repositories on the free plan.
+      # While Pages is disabled the workflow stays green and skips the deploy steps;
+      # once Pages is enabled (make the repo public or upgrade the plan, then
+      # Settings -> Pages -> Source: GitHub Actions) the next push deploys dist/.
+      - name: Check whether GitHub Pages is enabled
+        id: pages_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" > /dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is enabled: dist/ will be deployed."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Pages not enabled::dist/ is built and ready, but GitHub Pages is not enabled for this repository yet (private repos need a paid plan, or make the repository public). Enable Pages with Source = GitHub Actions and push again to deploy."
+          fi
+
       - name: Configure Pages
+        if: steps.pages_check.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.pages_check.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     needs: build
+    if: needs.build.outputs.pages_enabled == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

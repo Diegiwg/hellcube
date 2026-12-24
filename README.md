@@ -252,11 +252,11 @@ hellcube/
 
 ## Deployment (GitHub Pages)
 
-The repository includes `.github/workflows/deploy.yml`: on every push to `main` it installs with Bun, typechecks, builds `dist/` and deploys it with GitHub Pages Actions.
+The repository includes `.github/workflows/deploy.yml`: on every push to `main` it installs with Bun, typechecks, builds `dist/` (including the baked binary assets) and deploys it with GitHub Pages Actions.
 
 1. Push to `main`.
 2. Repository **Settings → Pages → Build and deployment → Source: GitHub Actions** (or run `gh api -X POST repos/<owner>/hellcube/pages -f build_type=workflow`).
-3. For **private** repositories, GitHub Pages requires a plan that supports it (Pro/Team/Enterprise). On a free plan, either make the repository public or upgrade the plan — the workflow and the relative-path build need no changes.
+3. For **private** repositories, GitHub Pages requires a paid plan (Pro/Team/Enterprise); on the free plan the API answers *"Your current plan does not support GitHub Pages for this repository."* The workflow detects this, stays **green**, and skips the deploy steps with a notice. To publish: make the repository public (or upgrade the plan), enable Pages with Source = GitHub Actions, and push again — the workflow and the relative-path build need no changes.
 
 All asset paths are relative (`./bundle.js`, `./style.css`, `./fonts/...`), so the site works from `https://<user>.github.io/hellcube/` without configuration.
 
