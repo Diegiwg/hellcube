@@ -152,7 +152,7 @@ export function startRoguelikeRun(characterId: string, seed = randomSeed()): Run
   const run: RunState = {
     ...baseRunFields(),
     mode: "roguelike",
-    heroName: "ROGUELIKE",
+    heroName: ch.name,
     seed,
     rng,
     characterId: ch.id,

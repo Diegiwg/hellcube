@@ -334,7 +334,9 @@ export class AudioEngine {
     if (!this.ctx || this.settings.muted || this.settings.sfx <= 0) return;
     // Throttle identical sounds fired in the same few milliseconds.
     const now = performance.now();
-    const minGap = name === "shoot" || name === "hit" || name === "pickup" || name === "coin" ? 28 : 12;
+    // Hordes trigger hundreds of hits/kills per second: keep the mix clean with per-sound gaps.
+    const gaps: Partial<Record<SfxName, number>> = { shoot: 42, hit: 40, kill: 45, gore: 60, crit: 45, pickup: 40, coin: 45, explosion: 55, hurt: 90, heal: 120 };
+    const minGap = gaps[name] ?? 14;
     if (now - (this.lastPlay[name] ?? -1e9) < minGap) return;
     this.lastPlay[name] = now;
     const p = opts.pitch ?? 1;

@@ -212,12 +212,12 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
     const bonus = ch.attrBonus[a] ?? 0;
     const info = ATTR_INFO[a];
     return `
-      <div class="attr-row">
+      <div class="attr-row create-attr-row">
         <div class="attr-label"><b>${info.name}</b><span>${esc(info.desc)}</span></div>
         <div class="attr-ctrl">
-          <button class="btn btn-square" data-action="attr-dec" data-arg="${a}" data-fid="attr-dec-${a}" ${base <= ATTR_BASE ? "disabled" : ""} aria-label="Decrease ${info.name}">−</button>
+          <button class="btn btn-square attr-btn" data-action="attr-dec" data-arg="${a}" data-fid="attr-dec-${a}" ${base <= ATTR_BASE ? "disabled" : ""} aria-label="Decrease ${info.name}">−</button>
           <div class="attr-value"><span class="attr-base">${base}</span>${bonus ? `<span class="attr-bonus">+${bonus}</span>` : ""}</div>
-          <button class="btn btn-square" data-action="attr-inc" data-arg="${a}" data-fid="attr-inc-${a}" ${left <= 0 || base >= ATTR_MAX ? "disabled" : ""} aria-label="Increase ${info.name}">+</button>
+          <button class="btn btn-square btn-primary attr-btn" data-action="attr-inc" data-arg="${a}" data-fid="attr-inc-${a}" ${left <= 0 || base >= ATTR_MAX ? "disabled" : ""} aria-label="Increase ${info.name}">+</button>
         </div>
       </div>`;
   }).join("");
@@ -225,7 +225,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
   const traits = TRAITS.map((t) => {
     const on = st.traits.includes(t.id);
     const disabled = !on && st.traits.length >= TRAIT_PICKS;
-    return `<button class="trait-card ${on ? "selected" : ""}" data-action="trait-toggle" data-arg="${t.id}" data-fid="trait-${t.id}" ${disabled && !on ? "disabled" : ""}>
+    return `<button class="trait-card ${on ? "selected" : ""}" data-action="trait-toggle" data-arg="${t.id}" data-fid="trait-${t.id}" ${disabled && !on ? "disabled" : ""} aria-pressed="${on ? "true" : "false"}">
       <div class="trait-name">${esc(t.name)}</div>
       <div class="trait-desc">${esc(t.desc)}</div>
     </button>`;
@@ -239,31 +239,39 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
         <h2>FORGE YOUR HEEL</h2>
       </div>
       <div class="head-actions">
-        <span class="points-pill ${left > 0 ? "has" : ""}">ATTR POINTS LEFT: ${left}</span>
-        <span class="points-pill ${st.traits.length === TRAIT_PICKS ? "has" : ""}">TRAITS: ${st.traits.length}/${TRAIT_PICKS}</span>
         <button class="btn btn-ghost" data-action="create-back" data-fid="create-back">← BACK</button>
       </div>
     </header>
-    <div class="create-grid">
-      <section class="panel roster-panel">
-        <h3>1 · PICK YOUR HEEL</h3>
-        <div class="roster-grid">${roster}</div>
-        ${characterDetailHtml(ch)}
-      </section>
-      <section class="panel create-main">
-        <h3>2 · NAME &amp; ATTRIBUTES</h3>
-        <div class="name-row">
-          <input id="hero-name" class="text-input" type="text" maxlength="20" value="${esc(st.name)}" placeholder="Name your Heel" autocomplete="off" spellcheck="false" />
-          <button class="btn btn-ghost" data-action="create-name-random" data-fid="name-random">RANDOM</button>
+    <div class="create-layout">
+      <div class="create-left">
+        <section class="panel create-step">
+          <div class="create-step-head"><span class="step-num">1</span><h3>CHOOSE YOUR HEEL</h3><span class="create-step-hint">Passive + signature weapon define your build</span></div>
+          <div class="roster-grid create-roster">${roster}</div>
+        </section>
+        <div class="create-row2">
+          <section class="panel create-step">
+            <div class="create-step-head"><span class="step-num">2</span><h3>NAME &amp; ATTRIBUTES</h3><span class="points-pill ${left > 0 ? "has" : ""}">${left} PT${left === 1 ? "" : "S"} LEFT</span></div>
+            <div class="name-row">
+              <input id="hero-name" class="text-input" type="text" maxlength="20" value="${esc(st.name)}" placeholder="Name your Heel" autocomplete="off" spellcheck="false" />
+              <button class="btn btn-ghost" data-action="create-name-random" data-fid="name-random">RANDOM</button>
+            </div>
+            <div class="attr-list create-attrs">${attrs}</div>
+          </section>
+          <section class="panel create-step">
+            <div class="create-step-head"><span class="step-num">3</span><h3>PICK ${TRAIT_PICKS} TRAITS</h3><span class="create-step-hint">${st.traits.length}/${TRAIT_PICKS} picked · each has a price</span></div>
+            <div class="trait-grid create-traits">${traits}</div>
+          </section>
         </div>
-        <div class="attr-list">${attrs}</div>
-        <h3>3 · PICK ${TRAIT_PICKS} TRAITS <span class="h3-sub">(each has a price)</span></h3>
-        <div class="trait-grid">${traits}</div>
-      </section>
-      <aside class="panel create-side">
+      </div>
+      <aside class="panel create-summary">
         <h3>THE DAMNED SHEET</h3>
-        <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(st.name || "Nameless Heel")}</div><div class="side-sub">${esc(ch.name)} · Level 1</div></div></div>
+        <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(st.name || "Nameless Heel")}</div><div class="side-sub">${esc(ch.name)} · ${esc(ch.title)}</div></div></div>
+        <p class="cd-blurb">${esc(ch.blurb)}</p>
+        <div class="create-perk"><span class="tag">PASSIVE</span><div><b>${esc(ch.passiveName)}</b><p>${esc(ch.passiveDesc)}</p></div></div>
+        <div class="create-perk"><span class="tag tag-gold">SIGNATURE WEAPON</span><div><b>${esc(weaponName(ch.weapon))}</b><p>${esc(weaponPerk(ch.weapon))}</p></div></div>
+        <h4>DERIVED STATS</h4>
         ${summaryStatsHtml(o.stats, st.characterId)}
+        <h4>TRAITS</h4>
         <div class="trait-summary">${st.traits.length ? st.traits.map((id) => `<span class="trait-chip">${esc(getTrait(id)?.name ?? id)}</span>`).join("") : `<span class="dim">No traits picked yet.</span>`}</div>
         ${st.error ? `<div class="form-error">${esc(st.error)}</div>` : ""}
         <button class="btn btn-primary btn-lg btn-block" data-action="create-start" data-fid="create-start">BEGIN THE DESCENT</button>
@@ -696,7 +704,7 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
       </section>
       <aside class="map-side">
         <div class="panel run-card">
-          <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${esc(ch.name)} · ${run.mode === "campaign" ? `Level ${run.level} · Campaign` : `Roguelike · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}`}</div></div></div>
+          <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${run.mode === "campaign" ? `${esc(ch.name)} · Level ${run.level} · Campaign` : `Roguelike · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}`}</div></div></div>
           <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
           ${run.mode === "campaign" ? xpBarHtml(run.level, run.xp) : ""}
           <div class="run-res"><span class="res-inline ash"><span class="ash-cube"></span>${Math.floor(run.ash)}</span><span class="res-inline">Blood ×${run.inventory.consumables.blood_flask}</span><span class="res-inline">Hellfire ×${run.inventory.consumables.hellfire_flask}</span></div>
@@ -910,7 +918,7 @@ export function deathScreenHtml(o: { run: RunState; ashLost: number }): string {
       ${run.mode === "campaign" ? `<p class="end-note">Your gear, levels and ${Math.floor(run.ash)} Ash survive. The pit takes a 20% cut of your Ash (${o.ashLost}) for the cleanup.</p>` : `<p class="end-note">Roguelike run over. Nothing carries over — only the knowledge of what killed you.</p>`}
       <div class="end-actions">
         ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="death-hub" data-fid="death-hub">RETURN TO THE BLOCK</button>` : `<button class="btn btn-primary btn-lg" data-action="death-retry" data-fid="death-retry">TRY AGAIN</button>`}
-        <button class="btn btn-ghost" data-action="death-title" data-fid="death-title">TITLE</button>
+        <button class="btn btn-secondary btn-lg" data-action="death-title" data-fid="death-title">← TITLE SCREEN</button>
       </div>
     </div>
   </div>`;
@@ -939,8 +947,8 @@ export function victoryScreenHtml(o: { run: RunState; campaign: Campaign | null 
       ${runSummaryHtml(run)}
       ${run.mode === "campaign" && o.campaign ? `<p class="end-note">Torment raised to <b>${nextTorment}</b>: enemies gain +${Math.round(nextTorment * 16)}% HP and deal +${Math.round(nextTorment * 12)}% damage in future expeditions.</p>` : `<p class="end-note">All three circles cleared in a single roguelike run. That is genuinely impressive and slightly worrying.</p>`}
       <div class="end-actions">
-        ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="victory-again" data-fid="victory-again">DESCEND AGAIN · TORMENT ${nextTorment}</button><button class="btn" data-action="victory-hub" data-fid="victory-hub">RETURN TO THE BLOCK</button>` : `<button class="btn btn-primary btn-lg" data-action="victory-newrun" data-fid="victory-newrun">NEW ROGUELIKE RUN</button>`}
-        <button class="btn btn-ghost" data-action="victory-title" data-fid="victory-title">TITLE</button>
+        ${run.mode === "campaign" ? `<button class="btn btn-primary btn-lg" data-action="victory-again" data-fid="victory-again">DESCEND AGAIN · TORMENT ${nextTorment}</button><button class="btn btn-secondary btn-lg" data-action="victory-hub" data-fid="victory-hub">RETURN TO THE BLOCK</button>` : `<button class="btn btn-primary btn-lg" data-action="victory-newrun" data-fid="victory-newrun">NEW ROGUELIKE RUN</button>`}
+        <button class="btn btn-secondary btn-lg" data-action="victory-title" data-fid="victory-title">← TITLE SCREEN</button>
       </div>
     </div>
   </div>`;

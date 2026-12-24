@@ -601,6 +601,13 @@ export function drawPlayer(
   stats: BuildStats,
 ): void {
   if (!p.alive) return;
+  // High-contrast floor ring so the player stays readable in the middle of a horde. Drawn even
+  // during i-frame blink.
+  const ringPulse = 0.88 + Math.sin(time * 4.5) * 0.12;
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * TAU + time * 0.5;
+    r.cube(p.x + Math.sin(a) * 0.82, 0.04, p.z + Math.cos(a) * 0.82, 0.2 * ringPulse, 0.05, 0.1, rgb(0xfff3c8), -a, 1);
+  }
   // I-frame blink (not while dashing).
   if (p.iframes > 0 && p.dashT <= 0 && p.hurtFlash <= 0.05 && Math.floor(time * 26) % 2 === 0) return;
 
