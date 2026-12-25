@@ -319,7 +319,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
             <div class="attr-list create-attrs">${attrs}</div>
           </section>
           <section class="panel create-step">
-            <div class="create-step-head"><span class="step-num">3</span><h3>PICK ${TRAIT_PICKS} TRAITS</h3><span class="create-step-hint">${st.traits.length}/${TRAIT_PICKS} picked · each has a price</span></div>
+            <div class="create-step-head"><span class="step-num">3</span><h3>TRAITS</h3><span class="create-step-hint">${st.traits.length}/${TRAIT_PICKS} picked · each has a price</span></div>
             <div class="trait-grid create-traits">${traits}</div>
           </section>
         </div>

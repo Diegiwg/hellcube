@@ -442,6 +442,26 @@ export class App {
     return false;
   }
 
+  /** Topmost enabled attribute button in step 2; when both - and + are active in that row, pick +. */
+  private createTopActiveAttr(attrs: HTMLElement[]): HTMLElement | null {
+    let best: HTMLElement | null = null;
+    let bestTop = Infinity;
+    let bestArg = "";
+    let bestPlus = false;
+    for (const el of attrs) {
+      const r = el.getBoundingClientRect();
+      const plus = el.dataset.action === "attr-inc";
+      const sameArg = el.dataset.arg === bestArg;
+      if (r.top < bestTop - 2 || (Math.abs(r.top - bestTop) <= 2 && sameArg && plus && !bestPlus)) {
+        best = el;
+        bestTop = r.top;
+        bestArg = el.dataset.arg ?? "";
+        bestPlus = plus;
+      }
+    }
+    return best;
+  }
+
   /**
    * Character-creation focus order:
    *  - last roster column + Right -> BEGIN THE DESCENT; BEGIN + Up -> BACK (and Down returns).
@@ -472,6 +492,11 @@ export class App {
       }
       const best = this.spatialMove(cur, cards, dir);
       if (best) this.setFocus(best);
+      else if (dir === "down") {
+        // Bottom row of the roster: Down moves to step 2 (ATTRIBUTES).
+        const attrBtn = this.createTopActiveAttr(attrs);
+        if (attrBtn) this.setFocus(attrBtn);
+      }
       return true;
     }
 
@@ -500,22 +525,16 @@ export class App {
         return true;
       }
       if (dir === "left") {
-        // Topmost enabled attribute button; if that row has both - and + active, take +.
-        let best: HTMLElement | null = null;
-        let bestTop = Infinity;
-        let bestArg = "";
-        let bestPlus = false;
-        for (const el of attrs) {
-          const r = el.getBoundingClientRect();
-          const plus = el.dataset.action === "attr-inc";
-          const sameArg = el.dataset.arg === bestArg;
-          if (r.top < bestTop - 2 || (Math.abs(r.top - bestTop) <= 2 && sameArg && plus && !bestPlus)) {
-            best = el;
-            bestTop = r.top;
-            bestArg = el.dataset.arg ?? "";
-            bestPlus = plus;
+        const picked = traits.filter((el) => el.getAttribute("aria-pressed") === "true").length;
+        if (picked < TRAIT_PICKS) {
+          // Still choosing traits: move across trait columns first; only leave the grid at its left edge.
+          const leftTrait = this.spatialMove(cur, traits, "left");
+          if (leftTrait) {
+            this.setFocus(leftTrait);
+            return true;
           }
         }
+        const best = this.createTopActiveAttr(attrs);
         if (best) this.setFocus(best);
         return true;
       }
