@@ -2,9 +2,15 @@
 
 **Baseline** · a2447b4 · browser build 0.1.0 · desktop keyboard, mouse and standard gamepad
 **Release recommendation** · Hold public promotion until the navigation and combat input gates below pass. Use a private build for playtesting.
-**Primary audience** · An implementation agent working in this repository. All proposed changes below are future work.
+**Primary audience** · An implementation agent working in this repository. Use the delivery log for current status. Ticket descriptions preserve the original findings.
 
 **Revision 2 · Agent entry point.** Copy [the implementation prompt](HELLCUBE_IMPLEMENT.md) into the coding agent. Run one work unit at a time. The order below expresses severity. The execution queue in section 2 defines scope and dependencies. Completing the release fixes does not automatically authorize enabling experimental rules.
+
+### Delivery log
+
+**F1 · Implemented and verified in Chrome.** Native and visual focus now agree after confirmation. Focus reveal, modal return, slider input and held-input safeguards are implemented. Original smoke suite 192/192. Strict focus probe 28/28 across seven sizes including Full HD. [Interaction tests](../tests/focus.py) passed at default size and with `--full-hd`. Full HD combat, dash, pause and resume also passed. Controller input was simulated. Physical pad and live embed remain unverified. Small screens still scroll to reveal the selected control. Screen redesign belongs to U1–U10.
+
+**Next unit:** F2, the pure directional resolver and synthetic tests.
 
 ### Contents
 

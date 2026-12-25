@@ -51,7 +51,7 @@ function dz(v: number, dzv = DEADZONE): number {
 function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   const tag = t.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
+  return (tag === "INPUT" && !t.matches("input.opt-range")) || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
 }
 
 /**
@@ -74,6 +74,7 @@ export class Input {
   private navPadPrev = { up: false, down: false, left: false, right: false };
   private gpName = "";
   private gpConnected = false;
+  private suppressedNav = { up: false, down: false, left: false, right: false };
   private navHold = { up: 0, down: 0, left: 0, right: 0 };
   private navNext = { up: 0, down: 0, left: 0, right: 0 };
   private anyEdge = false;
@@ -85,7 +86,15 @@ export class Input {
         if (e.code === "Escape" || e.code === "Enter") (e.target as HTMLElement).blur();
         return;
       }
-      if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+      // Menu confirmation is dispatched by poll(), including on focused native buttons.
+      // Keep Tab native and let the modal handle its own boundaries.
+      if (e.code === "Tab") {
+        this.setDevice("kbm");
+        return;
+      }
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code) ||
+          (["Enter", "NumpadEnter"].includes(e.code) && e.target instanceof Element &&
+           e.target.closest("#ui button, #overlay button, input.opt-range"))) {
         e.preventDefault();
       }
       if (!e.repeat) {
@@ -102,6 +111,7 @@ export class Input {
 
     window.addEventListener("blur", () => {
       this.keys.clear();
+      this.clearEdges();
       this.mouse.down = false;
     });
 
@@ -169,8 +179,14 @@ export class Input {
     this.gpName = pad ? pad.id : "";
   }
 
+  /** A direction held across a screen transition must return to neutral before repeating. */
+  suppressHeldNavigation(): void {
+    Object.assign(this.suppressedNav, this.navPadPrev);
+  }
+
   /** Drops buffered edge inputs (used when closing overlays or the dev console). */
   clearEdges(): void {
+    this.suppressHeldNavigation();
     this.pressedKeys.clear();
     this.mouse.justDown = false;
     this.mouse.moved = false;
@@ -222,7 +238,6 @@ export class Input {
 
     const prev = this.gpPrev;
     const now: boolean[] = [];
-    if (!pad) this.navPadPrev = { up: false, down: false, left: false, right: false };
     const axes: number[] = [];
     if (pad) {
       for (let i = 0; i < pad.buttons.length; i++) now.push(pad.buttons[i].pressed || pad.buttons[i].value > 0.5);
@@ -307,10 +322,12 @@ export class Input {
       const was = this.navPadPrev[dir];
       this.navPadPrev[dir] = pressed;
       if (!pressed) {
+        this.suppressedNav[dir] = false;
         this.navHold[dir] = 0;
         this.navNext[dir] = 0;
         return false;
       }
+      if (this.suppressedNav[dir]) return false;
       // A fresh press navigates immediately; holding repeats after a short delay.
       if (!was) {
         this.navHold[dir] = 0;
@@ -336,7 +353,14 @@ export class Input {
       navDown = navFromPad(13, "down");
       navLeft = navFromPad(14, "left");
       navRight = navFromPad(15, "right");
-    } else if (!typing) {
+    } else {
+      // A release while using the keyboard must also re-arm the pad.
+      for (const dir of ["up", "down", "left", "right"] as const) {
+        this.navPadPrev[dir] = false;
+        this.suppressedNav[dir] = false;
+      }
+    }
+    if (!useGamepad && !typing) {
       navUp = kEdge("ArrowUp") || kEdge("KeyW");
       navDown = kEdge("ArrowDown") || kEdge("KeyS");
       navLeft = kEdge("ArrowLeft") || kEdge("KeyA");

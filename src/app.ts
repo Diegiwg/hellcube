@@ -163,6 +163,8 @@ export class App {
   private lastToastScreen = "";
   private focusEl: HTMLElement | null = null;
   private navActive = false;
+  private overlayOpener?: string;
+  private revealFrame = 0;
   private time = 0;
   private lastTime = 0;
 
@@ -187,13 +189,20 @@ export class App {
     this.vignette = document.getElementById("vignette-ui") as HTMLElement;
     this.toastEl = document.getElementById("toast") as HTMLElement;
     this.hud = new Hud(document.getElementById("hud") as HTMLElement, this.floaters, this.vignette);
-    this.dev = new DevConsole((cmd) => this.devExec(cmd));
+    this.dev = new DevConsole((cmd) => this.devExec(cmd), (open) => {
+      this.input.clearEdges();
+      if (!open && this.focusEl?.isConnected) this.setFocus(this.focusEl);
+    });
     this.perfOverlay = new PerfOverlay(document.getElementById("app") as HTMLElement);
     this.create = this.freshCreateState();
 
     this.bindDom();
     this.resize();
-    window.addEventListener("resize", () => this.resize());
+    window.addEventListener("resize", () => {
+      this.resize();
+      this.scheduleReveal();
+    });
+    document.fonts.addEventListener("loadingdone", () => this.scheduleReveal());
     window.addEventListener("hc-device", (e) => {
       const device = (e as CustomEvent).detail;
       document.body.classList.toggle("using-gamepad", device === "gamepad");
@@ -237,6 +246,34 @@ export class App {
   }
 
   private bindDom(): void {
+    // Only a physical pointer takes focus styling away from keyboard/pad navigation.
+    window.addEventListener("pointerdown", () => this.setNavActive(false));
+    for (const root of [this.ui, this.overlayRoot]) {
+      root.addEventListener("focusin", (e) => {
+        const el = e.target;
+        if (!(el instanceof HTMLElement) || !el.matches("button, input, select")) return;
+        if (this.focusEl !== el) {
+          this.rlHover = null;
+          this.setFocus(el, this.navActive);
+        }
+      });
+      root.addEventListener("animationend", (e) => {
+        if (e.target === this.screenRoot || e.target === this.overlayRoot.querySelector(".overlay-panel")) {
+          this.scheduleReveal();
+        }
+      });
+    }
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab" || this.dev.open || (!this.overlay && this.screen === "combat")) return;
+      this.setNavActive(true);
+      if (!this.overlay) return;
+      const items = this.focusables(this.overlayRoot).filter(el => el.tabIndex >= 0);
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+        e.preventDefault();
+        if (items.length) this.setFocus(items[e.shiftKey ? items.length - 1 : 0]);
+      }
+    });
     const onClick = (e: Event) => this.onDelegatedClick(e);
     this.ui.addEventListener("click", onClick);
     this.overlayRoot.addEventListener("click", (e) => {
@@ -288,8 +325,6 @@ export class App {
     if ((el as HTMLButtonElement).disabled || el.closest("[disabled]")) return;
     e.preventDefault();
     this.audio.unlock();
-    this.navActive = false;
-    document.body.classList.remove("kb-nav");
     this.handleAction(el.dataset.action ?? "", el.dataset);
   }
 
@@ -330,14 +365,58 @@ export class App {
     );
   }
 
-  private setFocus(el: HTMLElement, scroll = true): void {
+  private setNavActive(active: boolean): void {
+    this.navActive = active;
+    document.body.classList.toggle("kb-nav", active);
+  }
+
+  private scheduleReveal(): void {
+    cancelAnimationFrame(this.revealFrame);
+    const target = this.focusEl;
+    if (!target) return;
+    this.revealFrame = requestAnimationFrame(() => {
+      if (target === this.focusEl && target.isConnected && !target.closest("[inert]")) this.reveal(target);
+    });
+  }
+
+  // Move only the game's scrolling panes, never the outer browser page.
+  private reveal(el: HTMLElement): void {
+    const gap = 6; // 3px outline plus 3px offset
+    for (let pane = el.parentElement; pane && pane !== document.body; pane = pane.parentElement) {
+      const vertical = pane.scrollHeight > pane.clientHeight;
+      const horizontal = pane.scrollWidth > pane.clientWidth;
+      if (!vertical && !horizontal) continue;
+      const style = getComputedStyle(pane);
+      const bounds = pane.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const top = bounds.top + pane.clientTop + gap;
+      const left = bounds.left + pane.clientLeft + gap;
+      if (vertical && /auto|scroll/.test(style.overflowY)) {
+        const bottom = top + pane.clientHeight - 2 * gap;
+        if (r.top < top) pane.scrollTop += Math.floor(r.top - top);
+        else if (r.bottom > bottom) pane.scrollTop += Math.ceil(r.bottom - bottom);
+      }
+      if (horizontal && /auto|scroll/.test(style.overflowX)) {
+        const right = left + pane.clientWidth - 2 * gap;
+        if (r.left < left) pane.scrollLeft += Math.floor(r.left - left);
+        else if (r.right > right) pane.scrollLeft += Math.ceil(r.right - right);
+      }
+    }
+  }
+
+  private setFocus(el: HTMLElement, reveal = true): void {
     if (this.focusEl && this.focusEl !== el) this.focusEl.classList.remove("focused");
     this.focusEl = el;
     el.classList.add("focused");
-    if (scroll) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!this.dev.open && document.activeElement !== el) el.focus({ preventScroll: true });
     // Roguelike roster: focusing a Heel previews it in the detail box; leaving the roster
     // (back / start buttons) snaps the box back to the committed selection.
     if (this.screen === "roguelike") this.refreshRlPreview();
+    // A native pointer focus happens before click. Never move the target under the pointer.
+    if (reveal) {
+      this.reveal(el);
+      this.scheduleReveal();
+    }
   }
 
   /** Hovered Heel wins over the focused one; with neither, the committed selection is shown. */
@@ -369,7 +448,7 @@ export class App {
     const prevFid = this.focusEl?.dataset.fid;
     if (!next && prevFid) next = items.find((el) => el.dataset.fid === prevFid);
     if (!next) next = items[0];
-    this.setFocus(next, false);
+    this.setFocus(next);
   }
 
   private navMove(frame: FrameInput, container: HTMLElement): void {
@@ -622,14 +701,20 @@ export class App {
 
   private handleUiFrame(frame: FrameInput, isOverlay: boolean): void {
     const container = isOverlay ? this.overlayRoot : this.ui;
-    if (frame.device === "gamepad") this.navActive = true;
+    if (frame.mouseMoved) this.setNavActive(false);
+    if (frame.device === "gamepad" || frame.confirmPressed || frame.backPressed ||
+        frame.inventoryPressed || frame.pausePressed || frame.tabNextPressed || frame.tabPrevPressed) {
+      this.setNavActive(true);
+    }
+    if (frame.backPressed) {
+      this.handleBack();
+      return;
+    }
     if (frame.navUp || frame.navDown || frame.navLeft || frame.navRight) {
-      this.navActive = true;
+      this.setNavActive(true);
       if (!this.focusEl || !this.focusables(container).includes(this.focusEl)) this.applyFocus(container);
       this.navMove(frame, container);
     }
-    if (frame.mouseMoved) this.navActive = false;
-    document.body.classList.toggle("kb-nav", this.navActive);
     document.body.classList.toggle("using-gamepad", frame.device === "gamepad");
     // Gamepad Start toggles pause: closes the overlay from anywhere, or acts as back on menus.
     if (frame.device === "gamepad" && frame.pausePressed) {
@@ -684,7 +769,6 @@ export class App {
       return;
     }
     if (frame.confirmPressed) this.activateFocus(container);
-    if (frame.backPressed) this.handleBack();
   }
 
   /** Roguelike has no bag, so the inventory tab only exists in campaign runs. */
@@ -848,6 +932,7 @@ export class App {
     this.screenRoot.className = scr.className;
     this.screenRoot.innerHTML = scr.innerHTML;
     if (changed) {
+      this.input.suppressHeldNavigation();
       // Only replay the entrance animation when navigating to a different screen.
       this.screenRoot.classList.remove("screen-enter");
       void this.screenRoot.offsetWidth;
@@ -855,7 +940,7 @@ export class App {
     }
     this.renderedScreen = this.screen;
     paintIcons(this.screenRoot);
-    this.applyFocus(this.screenRoot, preferredFocusId);
+    if (!this.overlay) this.applyFocus(this.screenRoot, preferredFocusId);
   }
 
   private renderOverlay(preferredFocusId?: string): void {
@@ -1517,6 +1602,8 @@ export class App {
     // Single-modal invariant: never open a menu over a menu that is already open.
     if (this.overlay) return;
     if (this.run.mode === "roguelike" && tab === "inventory") tab = "character";
+    this.overlayOpener = this.screen === "combat" ? undefined : this.focusEl?.dataset.fid;
+    this.focusEl?.classList.remove("focused");
     this.overlay = { tab };
     this.confirmAbandon = false;
     this.sfx("click");
@@ -1527,6 +1614,7 @@ export class App {
 
   /** Clears any open overlay without touching focus; used by screen transitions. */
   private clearOverlayState(): void {
+    this.overlayOpener = undefined;
     this.overlay = null;
     this.confirmAbandon = false;
     this.overlayRoot.innerHTML = "";
@@ -1561,7 +1649,8 @@ export class App {
     if (this.screen !== "combat") this.screenRoot.style.display = "";
     this.focusEl = null;
     this.input.clearEdges();
-    if (this.screen !== "combat") this.applyFocus(this.ui);
+    if (this.screen !== "combat") this.applyFocus(this.ui, this.overlayOpener);
+    this.overlayOpener = undefined;
   }
 
   private overlayRefresh(preferred?: string): void {
