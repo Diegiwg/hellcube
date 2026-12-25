@@ -10,6 +10,7 @@
     "preview": "bun run scripts/serve.ts",
     "typecheck": "tsc --noEmit",
     "test": "python3 tests/smoke.py",
+    "test:nav": "bun test tests/navigation.test.ts",
     "assets": "bun run scripts/gen-assets.ts",
     "audio": "bun run scripts/compile-audio.ts",
     "modeler": "bun run scripts/modeler.ts",

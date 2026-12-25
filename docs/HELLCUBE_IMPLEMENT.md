@@ -1,8 +1,8 @@
 # HELLCUBE | Implementation prompt
 
-Copy the first block into a coding agent with the repository and the files under docs/hellcube-review available. Use an isolated working copy for each competing implementation. The complete manual is [HELLCUBE_PLAYABILITY.md](HELLCUBE_PLAYABILITY.md). The first assignment is deliberately narrow so a reviewer can verify the result before changing navigation rules.
+For current work, copy the continuation block into a coding agent with the repository and the files under docs/hellcube-review available. Use an isolated working copy for each competing implementation. The complete manual is [HELLCUBE_PLAYABILITY.md](HELLCUBE_PLAYABILITY.md). The first assignment is deliberately narrow so a reviewer can verify the result before changing navigation rules.
 
-## First assignment · copy this block
+## Archived first assignment · F1 completed
 
 ```text
 You are implementing HELLCUBE in the current repository. Make and test the changes directly. Do not return a plan in place of code.
@@ -43,7 +43,7 @@ Continue HELLCUBE using docs/HELLCUBE_PLAYABILITY.md. Read the execution queue i
 
 Read the relevant ticket and inspect the actual source. Treat baseline observations as historical. Treat prototype values as initial experiments. Preserve previously accepted behavior, existing user changes and all unrelated tests. Add a failing regression before modifying production behavior. For visual work, use a repeatable seeded capture and state the visible difference that must be demonstrated. For intended behavior changes, replace only conflicting assertions with stronger checks for the new contract and the reverse path. Explain every changed expectation. Do not modify the independent focus probe or its baseline. Use disposable profiles. Do not publish, push or overwrite personal saves.
 
-Complete exactly one work unit. Run bun run typecheck, bun run test, the unit-specific tests, the strict focus probe at 960x540 1024x576 1280x720 and git diff --check. For any UI or input change repeat all seven F1 sizes. For experimental changes preserve the baseline and demonstrate the comparison. Do not enable unfinished experiments in the normal game. If the scope requires human evidence, label that gate pending and supply a reproducible scenario. Never treat simulated input as physical controller testing.
+Complete exactly one work unit. Run bun run typecheck, bun run test:nav, bun run test, the unit-specific tests, the strict focus probe at 960x540 1024x576 1280x720 and git diff --check. For any UI or input change repeat all seven F1 sizes. For experimental changes preserve the baseline and demonstrate the comparison. Do not enable unfinished experiments in the normal game. If the scope requires human evidence, label that gate pending and supply a reproducible scenario. Never treat simulated input as physical controller testing.
 
 Return a handoff with unit ID, changes and reasons, affected files, preserved behavior, test commands and exit codes, before/after evidence, known risks, manual gates, and the next eligible unit. If a required automated gate fails, correct it before advancing. Stop after the handoff.
 ```

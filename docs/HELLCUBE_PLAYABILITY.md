@@ -10,7 +10,11 @@
 
 **F1 · Implemented and verified in Chrome.** Native and visual focus now agree after confirmation. Focus reveal, modal return, slider input and held-input safeguards are implemented. Original smoke suite 192/192. Strict focus probe 28/28 across seven sizes including Full HD. [Interaction tests](../tests/focus.py) passed at default size and with `--full-hd`. Full HD combat, dash, pause and resume also passed. Controller input was simulated. Physical pad and live embed remain unverified. Small screens still scroll to reveal the selected control. Screen redesign belongs to U1–U10.
 
-**Next unit:** F2, the pure directional resolver and synthetic tests.
+**F2 · Resolver implemented.** [Navigation module](../src/ui/navigation.ts) and [synthetic tests](../tests/navigation.test.ts) completed. Run `bun run test:nav` for 34 cases and 104 assertions. Typecheck includes the new tests. Smoke passed 192/192. This unit intentionally leaves the live screen handlers unchanged. Migrate individual screens starting in U1.
+
+**Input test note.** Two keyboard probe runs with host devices exposed failed 20/28 and 22/28 steps respectively. The roster changed without corresponding scripted commands. A host controller was connected. These runs do not establish whether the extra input was intentional, drift or another source. With physical input devices isolated for the test process only, the unchanged keyboard probe passed 28/28 across seven sizes through 1920 × 1080. The baseline file is unchanged. Use a separate keyboard-only environment and repeat with a controlled pad in F3. Keep the mixed-device scenario open until verified.
+
+**Next unit:** F3 (N03), menu repeat, directional arbitration and device handoff.
 
 ### Contents
 
@@ -133,6 +137,8 @@ The second trace has slightly different map positions from the earlier trace. Te
 6. Acceptance after every step within two rendered frames after layout settles. Exactly one visible ring for directional input. Native activeElement equals logical target. No clipped ring. Center point resolves to control or descendant via elementFromPoint. No background movement. No additional action on key release. Repeat after resizing while Start is selected.
 
 ### N02 · Replace distance guessing with explicit neighbors
+
+**Integration contract for U1 onward.** Use `grid(group, ids, columns)` for regular rows and provide explicit entries for irregular layouts. Build the layout using actual rendered columns and stable, unique data-fid values. Keep disabled cells in the grid. Mark destructive actions explicitly. Use `remember(layout, id, memory)` on direct selection or reflow. Pass the returned memory to `move(layout, id, direction, memory)`. Store the returned memory, consume both outcomes and call setFocus only on a focus result. Do not call remember again on focusin from that programmatic move, which would lose the desired column on a short row. Preserve the group IDs across rerenders. Define each bridge and its reverse explicitly. Omit any direction that must stay put. Use the existing spatialMove only for unmigrated groups.
 
 Today navMove dispatches two special cases and otherwise uses spatialMove. That function scores center distances, adds 1000 for poor alignment and breaks near ties by DOM order. A larger paragraph can change where Down lands. Keep this helper only as a temporary fallback for unmigrated screens.
 
