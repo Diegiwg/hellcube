@@ -160,8 +160,10 @@ export function titleScreenHtml(o: { campaign: Campaign | null; confirmNew?: boo
   const cont = o.campaign
     ? `<button class="btn btn-primary btn-lg" data-action="continue" data-fid="menu-continue" data-primary>CONTINUE — ${esc(o.campaign.name.toUpperCase())}</button>`
     : "";
+  const ch = o.campaign ? getCharacter(o.campaign.characterId) : null;
+  const sameName = !!o.campaign && o.campaign.name.trim().toLowerCase() === (ch?.name ?? "").trim().toLowerCase();
   const sub = o.campaign
-    ? `${esc(getCharacter(o.campaign.characterId).name)} · Level ${o.campaign.level} · Torment ${o.campaign.torment} · ${o.campaign.ash} Ash`
+    ? `${sameName ? "" : `${esc(ch!.name)} · `}Level ${o.campaign.level} · Torment ${o.campaign.torment} · ${o.campaign.ash} Ash`
     : "A CUBE-BUILT BULLET-HELL ROGUELIKE";
   return `
   <div class="screen title-screen">
@@ -313,11 +315,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
         </section>
         <div class="create-row2">
           <section class="panel create-step">
-            <div class="create-step-head"><span class="step-num">2</span><h3>NAME &amp; ATTRIBUTES</h3><span class="points-pill ${left > 0 ? "has" : ""}">${left} PT${left === 1 ? "" : "S"} LEFT</span></div>
-            <div class="name-row">
-              <input id="hero-name" class="text-input" type="text" maxlength="20" value="${esc(st.name)}" placeholder="Name your Heel" autocomplete="off" spellcheck="false" />
-              <button class="btn btn-ghost" data-action="create-name-random" data-fid="name-random">RANDOM</button>
-            </div>
+            <div class="create-step-head"><span class="step-num">2</span><h3>ATTRIBUTES</h3><span class="points-pill ${left > 0 ? "has" : ""}">${left} PT${left === 1 ? "" : "S"} LEFT</span></div>
             <div class="attr-list create-attrs">${attrs}</div>
           </section>
           <section class="panel create-step">
@@ -328,7 +326,7 @@ export function createScreenHtml(o: { state: CreateState; stats: BuildStats }): 
       </div>
       <aside class="panel create-summary">
         <h3>THE DAMNED SHEET</h3>
-        <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(st.name || "Nameless Heel")}</div><div class="side-sub">${esc(ch.name)} · ${esc(ch.title)}</div></div></div>
+        <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(ch.name)}</div><div class="side-sub">${esc(ch.title)}</div></div></div>
         <p class="cd-blurb">${esc(ch.blurb)}</p>
         <div class="create-perk"><span class="tag">PASSIVE</span><div><b>${esc(ch.passiveName)}</b><p>${esc(ch.passiveDesc)}</p></div></div>
         <div class="create-perk"><span class="tag tag-gold">SIGNATURE WEAPON</span><div><b>${esc(weaponName(ch.weapon))}</b><p>${esc(weaponPerk(ch.weapon))}</p></div></div>
@@ -672,7 +670,7 @@ export function hubScreenHtml(d: HubData): string {
         <div class="hub-portrait">${heroPortraitHtml(c.characterId, ch.palette, "icon hub-hero")}</div>
         <div>
           <div class="kicker">THE BLOCK · SAFE GROUND</div>
-          <h2>${esc(c.name)} <span class="hub-class" style="color:${ch.color}">· ${esc(ch.name.toUpperCase())}</span></h2>
+          <h2>${esc(c.name)}${c.name.trim().toLowerCase() === ch.name.trim().toLowerCase() ? "" : ` <span class="hub-class" style="color:${ch.color}">· ${esc(ch.name.toUpperCase())}</span>`}</h2>
           <div class="hub-level">Level ${c.level} · Torment ${c.torment}${canSpendPoints(c) ? ` · <span class="glow-text">${c.attrPoints} attribute point${c.attrPoints > 1 ? "s" : ""} to spend</span>` : ""}</div>
         </div>
       </div>
@@ -778,7 +776,7 @@ export function mapScreenHtml(o: { run: RunState; stats: BuildStats }): string {
       </section>
       <aside class="map-side">
         <div class="panel run-card">
-          <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${run.mode === "campaign" ? `${esc(ch.name)} · Level ${run.level} · Campaign` : `Roguelike · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}`}</div></div></div>
+          <div class="side-char">${heroPortraitHtml(ch.id, ch.palette, "icon side-hero")}<div><div class="side-name">${esc(run.heroName)}</div><div class="side-sub">${run.mode === "campaign" ? `${run.heroName.trim().toLowerCase() === ch.name.trim().toLowerCase() ? "" : `${esc(ch.name)} · `}Level ${run.level} · Campaign` : `Roguelike · ${run.relics.length + 1} item${run.relics.length + 1 === 1 ? "" : "s"}`}</div></div></div>
           <div class="hp-bar slim"><div class="hp-fill" style="width:${hpPct}%"></div><span class="hp-text">${Math.ceil(run.hp)} / ${o.stats.maxHp} HP</span></div>
           ${run.mode === "campaign" ? xpBarHtml(run.level, run.xp) : ""}
           <div class="run-res"><span class="res-inline ash"><span class="ash-cube"></span>${Math.floor(run.ash)}</span><span class="res-inline">Blood ×${run.inventory.consumables.blood_flask}</span><span class="res-inline">Hellfire ×${run.inventory.consumables.hellfire_flask}</span></div>

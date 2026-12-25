@@ -73,7 +73,7 @@ export class Hud {
           <div class="hud-vitals">
             <div class="hud-name-row">
               <span class="hud-name"></span>
-              <span class="hud-class">${run.mode === "roguelike" ? "ROGUELIKE" : ch.name.toUpperCase()}</span>
+              <span class="hud-class">${run.mode === "roguelike" ? "ROGUELIKE" : run.heroName.trim().toLowerCase() === ch.name.trim().toLowerCase() ? "CAMPAIGN" : ch.name.toUpperCase()}</span>
               <span class="hud-level">LV 1</span>
               <span class="hud-items" hidden></span>
               <span class="hud-points" hidden></span>

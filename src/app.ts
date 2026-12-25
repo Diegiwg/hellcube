@@ -12,6 +12,7 @@ import {
   ATTR_BASE,
   ATTR_MAX,
   ATTR_FREE_POINTS,
+  TRAIT_PICKS,
   BuildStats,
   ConsumableId,
   Equipment,
@@ -22,7 +23,7 @@ import {
   Slot,
   WeaponSpec,
 } from "./game/types";
-import { CHARACTERS, TRAITS, defaultBaseAttrs, getCharacter, randomCharacterName } from "./game/data/characters";
+import { CHARACTERS, TRAITS, defaultBaseAttrs, getCharacter } from "./game/data/characters";
 import {
   CONSUMABLE_DEFS,
   GEAR_BASES,
@@ -219,7 +220,7 @@ export class App {
 
   private freshCreateState(): CreateState {
     return {
-      name: randomCharacterName(Math.random),
+      name: getCharacter("heel").name,
       characterId: "heel",
       traits: [],
       baseAttrs: defaultBaseAttrs(false),
@@ -251,10 +252,7 @@ export class App {
     const onInput = (e: Event) => {
       const t = e.target as HTMLElement;
       if (!t) return;
-      if (t.id === "hero-name") {
-        this.create.name = (t as HTMLInputElement).value;
-        this.create.error = null;
-      } else if (t.classList.contains("opt-range")) {
+      if (t.classList.contains("opt-range")) {
         this.onRangeInput(t as HTMLInputElement);
       }
     };
@@ -393,6 +391,7 @@ export class App {
     // Keyboard/gamepad navigation takes over from any mouse hover preview.
     this.rlHover = null;
     if (this.screen === "roguelike" && this.navRoguelike(cur, items, dir)) return;
+    if (this.screen === "create" && this.navCreate(cur, items, dir)) return;
     const best = this.spatialMove(cur, items, dir);
     if (best) this.setFocus(best);
   }
@@ -440,6 +439,102 @@ export class App {
       }
       return true;
     }
+    return false;
+  }
+
+  /**
+   * Character-creation focus order:
+   *  - last roster column + Right -> BEGIN THE DESCENT; BEGIN + Up -> BACK (and Down returns).
+   *  - BEGIN + Left -> first trait (or first still-active trait when two are already picked).
+   *  - trait + Up -> first Heel; trait + Left -> topmost active attribute button.
+   *  - trait + Right (with both traits picked) -> BEGIN THE DESCENT.
+   */
+  private navCreate(cur: HTMLElement, items: HTMLElement[], dir: "up" | "down" | "left" | "right"): boolean {
+    const cards = items.filter((el) => el.dataset.action === "create-char");
+    const traits = items.filter((el) => el.dataset.action === "trait-toggle");
+    const attrs = items.filter((el) => el.dataset.action === "attr-inc" || el.dataset.action === "attr-dec");
+    const start = items.find((el) => el.dataset.fid === "create-start") ?? null;
+    const back = items.find((el) => el.dataset.fid === "create-back") ?? null;
+    const action = cur.dataset.action;
+
+    if (action === "create-char") {
+      if (dir === "right") {
+        const cr = cur.getBoundingClientRect();
+        const ccy = cr.top + cr.height / 2;
+        const nextCol = cards
+          .filter((el) => el !== cur)
+          .map((el) => ({ el, r: el.getBoundingClientRect() }))
+          .filter(({ r }) => r.left >= cr.right - 4 && Math.abs(r.top + r.height / 2 - ccy) < cr.height * 0.6)
+          .sort((a, b) => a.r.left - b.r.left)[0];
+        const target = nextCol ? nextCol.el : start;
+        if (target) this.setFocus(target);
+        return true;
+      }
+      const best = this.spatialMove(cur, cards, dir);
+      if (best) this.setFocus(best);
+      return true;
+    }
+
+    if (start && cur === start) {
+      if (dir === "up") {
+        if (back) this.setFocus(back);
+      } else if (dir === "left") {
+        // items only contains enabled traits, so with 2 picked this is the first active (picked) trait.
+        if (traits[0]) this.setFocus(traits[0]);
+      }
+      return true;
+    }
+
+    if (back && cur === back) {
+      if (dir === "down") {
+        if (start) this.setFocus(start);
+      } else if (dir === "left") {
+        if (cards[0]) this.setFocus(cards[0]);
+      }
+      return true;
+    }
+
+    if (action === "trait-toggle") {
+      if (dir === "up") {
+        if (cards[0]) this.setFocus(cards[0]);
+        return true;
+      }
+      if (dir === "left") {
+        // Topmost enabled attribute button; if that row has both - and + active, take +.
+        let best: HTMLElement | null = null;
+        let bestTop = Infinity;
+        let bestArg = "";
+        let bestPlus = false;
+        for (const el of attrs) {
+          const r = el.getBoundingClientRect();
+          const plus = el.dataset.action === "attr-inc";
+          const sameArg = el.dataset.arg === bestArg;
+          if (r.top < bestTop - 2 || (Math.abs(r.top - bestTop) <= 2 && sameArg && plus && !bestPlus)) {
+            best = el;
+            bestTop = r.top;
+            bestArg = el.dataset.arg ?? "";
+            bestPlus = plus;
+          }
+        }
+        if (best) this.setFocus(best);
+        return true;
+      }
+      if (dir === "right") {
+        const picked = traits.filter((el) => el.getAttribute("aria-pressed") === "true").length;
+        if (picked >= TRAIT_PICKS) {
+          if (start) this.setFocus(start);
+          return true;
+        }
+        const best = this.spatialMove(cur, traits, dir);
+        if (best) this.setFocus(best);
+        else if (start) this.setFocus(start);
+        return true;
+      }
+      const best = this.spatialMove(cur, traits, dir);
+      if (best) this.setFocus(best);
+      return true;
+    }
+
     return false;
   }
 
@@ -1532,17 +1627,13 @@ export class App {
         break;
       case "create-char": {
         this.create.characterId = arg;
+        // No custom hero name: the Heel's own name is the character name.
+        this.create.name = getCharacter(arg).name;
         this.create.error = null;
         this.sfx("click");
         this.renderAll(`char-${arg}`);
         break;
       }
-      case "create-name-random":
-        this.create.name = randomCharacterName(Math.random);
-        this.create.error = null;
-        this.sfx("click");
-        this.renderAll("name-random");
-        break;
       case "attr-inc":
       case "attr-dec": {
         const a = arg as Attr;
@@ -1560,13 +1651,22 @@ export class App {
         }
         this.create.error = null;
         this.sfx("click");
-        this.renderAll(`attr-${action === "attr-inc" ? "inc" : "dec"}-${a}`);
+        const spentNow = ATTRS.reduce((sum, k) => sum + (this.create.baseAttrs[k] - ATTR_BASE), 0);
+        if (action === "attr-inc" && spentNow >= ATTR_FREE_POINTS) {
+          // All points allocated: send focus to PICK TRAITS (first enabled trait).
+          const nextTrait = TRAITS.find((t) => this.create.traits.includes(t.id));
+          this.renderAll(`trait-${nextTrait ? nextTrait.id : TRAITS[0].id}`);
+        } else if (action === "attr-dec" && this.create.baseAttrs[a] <= ATTR_BASE) {
+          this.renderAll(`attr-inc-${a}`);
+        } else {
+          this.renderAll(`attr-${action === "attr-inc" ? "inc" : "dec"}-${a}`);
+        }
         break;
       }
       case "trait-toggle": {
         const idx = this.create.traits.indexOf(arg);
         if (idx >= 0) this.create.traits.splice(idx, 1);
-        else if (this.create.traits.length < 2) this.create.traits.push(arg);
+        else if (this.create.traits.length < TRAIT_PICKS) this.create.traits.push(arg);
         else {
           this.sfx("denied");
           break;

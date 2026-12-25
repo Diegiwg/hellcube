@@ -244,8 +244,7 @@ class Run:
     def create_campaign(self):
         ch = self.args.character
         self.click('[data-action="new-campaign"]')
-        self.page.wait_for_selector("#hero-name", timeout=10000)
-        self.page.fill("#hero-name", "Fullbot")
+        self.page.wait_for_selector(".create-screen", timeout=10000)
         self.click(f'[data-action="create-char"][data-arg="{ch}"]')
         for t in ["thick", "sadist"]:
             loc = self.page.locator(f'[data-action="trait-toggle"][data-arg="{t}"]')
