@@ -1,0 +1,13 @@
+{"size": "960x540", "key": null, "expected": "rl-heel", "passed": true, "count": 1, "focus": "rl-heel", "native": false, "keyboard": false, "committed": "heel", "y": [131, 211], "visible": true}
+{"size": "960x540", "key": "ArrowRight", "expected": "rl-butcher", "passed": false, "count": 1, "focus": "rl-butcher", "native": false, "keyboard": true, "committed": "heel", "y": [131, 211], "visible": true}
+{"size": "960x540", "key": "Enter", "expected": "rl-start", "passed": false, "count": 1, "focus": "rl-start", "native": false, "keyboard": false, "committed": "butcher", "y": [812, 868], "visible": false}
+{"size": "960x540", "key": "Enter", "expected": "node-n_0_1", "passed": false, "count": 1, "focus": "node-n_0_1", "native": false, "keyboard": false, "committed": "butcher", "y": [631, 697], "visible": false}
+{"size": "1024x576", "key": null, "expected": "rl-heel", "passed": true, "count": 1, "focus": "rl-heel", "native": false, "keyboard": false, "committed": "heel", "y": [134, 214], "visible": true}
+{"size": "1024x576", "key": "ArrowRight", "expected": "rl-butcher", "passed": false, "count": 1, "focus": "rl-butcher", "native": false, "keyboard": true, "committed": "heel", "y": [134, 214], "visible": true}
+{"size": "1024x576", "key": "Enter", "expected": "rl-start", "passed": false, "count": 1, "focus": "rl-start", "native": false, "keyboard": false, "committed": "butcher", "y": [570, 626], "visible": false}
+{"size": "1024x576", "key": "Enter", "expected": "node-n_0_1", "passed": false, "count": 1, "focus": "node-n_0_1", "native": false, "keyboard": false, "committed": "butcher", "y": [634, 700], "visible": false}
+{"size": "1280x720", "key": null, "expected": "rl-heel", "passed": true, "count": 1, "focus": "rl-heel", "native": false, "keyboard": false, "committed": "heel", "y": [148, 228], "visible": true}
+{"size": "1280x720", "key": "ArrowRight", "expected": "rl-butcher", "passed": false, "count": 1, "focus": "rl-butcher", "native": false, "keyboard": true, "committed": "heel", "y": [148, 228], "visible": true}
+{"size": "1280x720", "key": "Enter", "expected": "rl-start", "passed": false, "count": 1, "focus": "rl-start", "native": false, "keyboard": false, "committed": "butcher", "y": [545, 601], "visible": true}
+{"size": "1280x720", "key": "Enter", "expected": "node-n_0_1", "passed": false, "count": 1, "focus": "node-n_0_1", "native": false, "keyboard": false, "committed": "butcher", "y": [647, 713], "visible": true}
+{"failed_steps": 9, "page_errors": []}
